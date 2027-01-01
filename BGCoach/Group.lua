@@ -17,6 +17,7 @@ local ASK = {
   stealth = { "rogue/feral druid", "rogues/feral druids" }, anchor = { "base defender (warrior/paladin/warlock/hunter)", "base defenders (warrior/paladin/warlock/hunter)" },
   slow = { "hunter/mage/warlock/ele shaman", "hunters/mages/warlocks/ele shamans" }, dps = { "dps", "dps" },
 }
+local NAME = { heal = "Healers", carrier = "Flag carrier", stealth = "Rogue or feral druid", anchor = "Base defenders", slow = "Slows: hunter, mage, warlock", dps = "Damage" }
 G.WHY = {
   heal = "Groups win fights that single players lose, and healers make it a group.",
   carrier = "Someone who survives the run home. Prot paladin and feral druid are the favourites.",
@@ -177,57 +178,87 @@ local function channel()
 end
 
 -- ---------------------------------------------------------------- window
-local NAMES = { "WSG", "AB", "DI" }
+local ROWS, W = 6, 400
+local ROLEICON = { heal = "groupfinder-icon-role-micro-heal", carrier = "groupfinder-icon-role-micro-tank", anchor = "groupfinder-icon-role-micro-tank" }
+local function setBG(bg)
+  if ns.db.group.bg == bg then return end
+  ns.db.group.bg = bg
+  if not ns.bg then ns.Teams.key = nil; ns.Teams.rebuild() end
+end
+-- next to the Group Finder while that is open, unless you moved the window yourself. Only the position is taken over:
+-- tying a window with secure buttons to the Group Finder would lock the Group Finder in combat.
+local function dock()
+  local p = LFGParentFrame
+  if not (p and p:IsShown()) then return end
+  local right, top, scale = ns.plain(p:GetRight()), ns.plain(p:GetTop()), ns.plain(p:GetEffectiveScale())
+  if not (right and top and scale) then return end
+  local k = scale / (UIParent:GetEffectiveScale() * ns.db.scale)
+  return { (right + 44) * k, top * k }          -- 44: the tabs on the side of the Group Finder
+end
+
 local function build()
-  local f = CreateFrame("Frame", "BGCoachGroup", UIParent)
+  local f = UI.window("BGCoachGroup", "BG Coach: build a group", "Interface\\Icons\\INV_BannerPVP_0" .. (ns.faction() == "Horde" and 1 or 2), W, 486, "group", 0, 40, true, function() G.toggle() end)
   G.frame = f
-  f.secure = true
-  f:SetFrameStrata("HIGH"); f:SetSize(360, 430); UI.back(f, 0.94); UI.movable(f, "group", 0, 40)
-  f.title = UI.text(f, 13, 0.4, 0.88, 1); f.title:SetPoint("TOPLEFT", 10, -9); f.title:SetText("BG Coach: build a group")
-  local x = UI.button(f, "x", 18, function() G.toggle() end); x:SetPoint("TOPRIGHT", -6, -6)
-  f.which = UI.button(f, "", 150, function()
-    local i = 1
-    for k, n in ipairs(NAMES) do if n == ns.db.group.bg then i = k end end
-    ns.db.group.bg = NAMES[i % #NAMES + 1]; ns.Teams.key = nil; ns.Teams.rebuild(); G.update()
-  end); f.which:SetPoint("TOPLEFT", 10, -30)
-  f.size = UI.button(f, "", 110, function() ns.db.group.full = not ns.db.group.full; G.update() end); f.size:SetPoint("TOPLEFT", 164, -30)
-  UI.tip(f.size, function() return "Group size", "A party of five, or the whole team as a raid. Addon authors report that a full raid can queue as one; Blizzard has not published a limit." end)
-  local t = UI.button(f, "Teams", 66, function() ns.Teams.toggle() end); t:SetPoint("TOPLEFT", 278, -30)
+  f.dock = dock
+  f.which = UI.dropdown(f, 150, function() return { { "WSG", R.WSG.name }, { "AB", R.AB.name }, { "DI", R.DI.name } } end, function() return ns.db.group.bg end, function(v) setBG(v); G.update() end)
+  f.which:SetPoint("TOPLEFT", 66, -29)
+  f.size = UI.dropdown(f, 126, function() return { { false, "Party of 5" }, { true, "Full team of " .. R[ns.db.group.bg].size } } end, function() return ns.db.group.full end, function(v) ns.db.group.full = v; G.update() end)
+  f.size:SetPoint("TOPLEFT", 222, -29)
+  local gear = UI.gear(f); gear:SetPoint("TOPRIGHT", -12, -33)
 
-  f.need = UI.text(f, 10); f.need:SetPoint("TOPLEFT", 10, -56); f.need:SetSize(340, 122); f.need:SetJustifyV("TOP")
-  f.warn = UI.text(f, 10, 1, 0.5, 0.4); f.warn:SetPoint("TOPLEFT", 10, -180); f.warn:SetSize(340, 26); f.warn:SetJustifyV("TOP")
-
-  local p = UI.secure(f, "BGCoachPost", 340, 50)
-  f.post = p
-  p:SetPoint("TOPLEFT", 10, -210); p.bg:SetColorTexture(0.1, 0.3, 0.2, 1)
-  p.tag = UI.text(p, 9, 0.6, 1, 0.7); p.tag:SetPoint("TOPLEFT", 6, -4)
-  p.text = UI.text(p, 10); p.text:SetPoint("TOPLEFT", 6, -16); p.text:SetSize(328, 34); p.text:SetJustifyV("TOP")
-  p:HookScript("PostClick", function() if p.line then G.postedAt = GetTime(); G.update() end end)
-  f.chan = UI.button(f, "", 150, function() local _, i, list = channel(); if #list > 0 then ns.db.group.channel = list[i % #list + 1].key end G.update() end)
-  f.chan:SetPoint("TOPLEFT", 10, -264)
-  UI.tip(f.chan, function() return "Where to post", "Click for the next channel you have joined." end)
-  f.copy = UI.button(f, "Copy text", 84, function() G.copy() end); f.copy:SetPoint("TOPLEFT", 164, -264)
-  UI.tip(f.copy, function() return "For the Group Finder", "The game does not let addons fill in its Group Finder. List yourself under Battlegrounds there, and paste this as the comment." end)
-  local rc = UI.secure(f, "BGCoachReady", 98, 18); rc:SetPoint("TOPLEFT", 252, -264)
-  rc:SetAttribute("macrotext", "/readycheck"); rc.label = UI.text(rc, 10); rc.label:SetPoint("CENTER"); rc.label:SetText("Ready check")
-
-  f.edit = CreateFrame("EditBox", nil, f); f.edit:SetSize(340, 18); f.edit:SetPoint("TOPLEFT", 10, -286)
-  f.edit:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, ""); f.edit:SetAutoFocus(false); f.edit:Hide()
-  f.edit.bg = f.edit:CreateTexture(nil, "BACKGROUND"); f.edit.bg:SetAllPoints(); f.edit.bg:SetColorTexture(0, 0, 0, 1)
-  f.edit:SetScript("OnEscapePressed", function(e) e:Hide() end)
-
-  f.ph = UI.text(f, 11, 1, 0.82, 0); f.ph:SetPoint("TOPLEFT", 10, -308)
-  f.rows = {}
+  local a = UI.inset(f); a:SetPoint("TOPLEFT", 8, -60); a:SetSize(W - 16, 160)
+  f.count = UI.text(a, "GameFontNormal", W - 40, 1); f.count:SetPoint("TOPLEFT", 10, -8)
+  f.needs = {}
   for i = 1, 6 do
-    local r = CreateFrame("Button", nil, f)
+    local r = CreateFrame("Frame", nil, a)
+    f.needs[i] = r
+    r:SetSize(W - 36, 19); r:SetPoint("TOPLEFT", 10, -26 - (i - 1) * 19)
+    r.role = UI.icon(r, 16); r.role:SetPoint("LEFT")
+    r.text = UI.text(r, "GameFontHighlightSmall", W - 86, 1); r.text:SetPoint("LEFT", 22, 0)
+    r.ok = UI.icon(r, 16); r.ok:SetPoint("RIGHT")
+    r.open = UI.text(r, "GameFontNormalSmall"); r.open:SetPoint("RIGHT", -2, 0)
+    r:EnableMouse(true)
+    UI.tip(r, function() return r.kind and ASK[r.kind][1], r.kind and G.WHY[r.kind] end)
+  end
+  f.warn = UI.text(a, "GameFontRedSmall", W - 40, 1); f.warn:SetPoint("BOTTOMLEFT", 10, 5)
+
+  local p = UI.message(f, "BGCoachPost", W - 16, 76)
+  f.post = p
+  p:SetPoint("TOPLEFT", 8, -224)
+  p:HookScript("PostClick", function() if p.line then G.postedAt = GetTime(); G.update() end end)
+  f.chan = UI.dropdown(f, 152, function() local out = {} for i, c in ipairs(G.channels()) do out[i] = { c.key, c.label } end return out end,
+    function() local c = channel() return c and c.key end, function(v) ns.db.group.channel = v; G.update() end)
+  f.chan:SetPoint("TOPLEFT", 10, -305); f.chan:SetDefaultText("No channel")
+  f.copy = UI.button(f, "Copy text", 74, function() G.copy() end); f.copy:SetPoint("TOPLEFT", 166, -306)
+  UI.tip(f.copy, function() return "For the Group Finder", "The game does not let addons fill in its Group Finder. Paste this as the comment of your listing." end)
+  local t = UI.button(f, "Teams", 56, function() ns.Teams.toggle() end); t:SetPoint("TOPLEFT", 241, -306)
+  UI.tip(t, function() return "Teams", "Who does what in the match, with the group you have now." end)
+  local rc = UI.secure(f, "BGCoachReady", 92, 22); rc:SetPoint("TOPLEFT", 298, -306)
+  rc:SetAttribute("macrotext", "/readycheck"); rc:SetText("Ready check")
+
+  -- "Copy text" turns the message into a box you can copy from
+  f.edit = CreateFrame("EditBox", nil, p.skin, "InputBoxTemplate"); f.edit:SetSize(W - 42, 20); f.edit:SetPoint("TOPLEFT", 14, -26)
+  f.edit:SetAutoFocus(false); f.edit:Hide()
+  f.edit:SetScript("OnEscapePressed", function(e) e:Hide(); p.text:Show() end)
+  f.edit:SetScript("OnEditFocusLost", function(e) e:Hide(); p.text:Show() end)
+
+  local b = UI.inset(f); b:SetPoint("TOPLEFT", 8, -332); b:SetSize(W - 16, 146)
+  f.ph = UI.text(b, "GameFontNormal", W - 40, 1); f.ph:SetPoint("TOPLEFT", 10, -8)
+  f.rows = {}
+  for i = 1, ROWS do
+    local r = CreateFrame("Button", nil, b)
     f.rows[i] = r
-    r:SetSize(340, 17); r:SetPoint("TOPLEFT", 10, -322 - (i - 1) * 17)
-    r.text = UI.text(r, 10); r.text:SetPoint("LEFT"); r.text:SetWidth(268); r.text:SetWordWrap(false)
-    r.inv = UI.button(r, "Invite", 46, function() if r.p then ns.run(invite, r.p) end end); r.inv:SetPoint("RIGHT", -20, 0)
-    r.del = UI.button(r, "x", 16, function() for k, q in ipairs(G.people) do if q == r.p then table.remove(G.people, k) break end end G.update() end); r.del:SetPoint("RIGHT")
+    r:SetSize(W - 32, 19); r:SetPoint("TOPLEFT", 8, -26 - (i - 1) * 19)
+    r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    r.role = UI.icon(r, 14); r.role:SetPoint("LEFT", 2, 0)
+    r.text = UI.text(r, "GameFontHighlightSmall", W - 138, 1); r.text:SetPoint("LEFT", 22, 0)
+    r.inv = UI.button(r, "Invite", 54, function() if r.p then ns.run(invite, r.p) end end, 19); r.inv:SetPoint("RIGHT", -20, 0)
+    r.del = CreateFrame("Button", nil, r); r.del:SetSize(16, 16); r.del:SetPoint("RIGHT")
+    r.del:SetNormalAtlas("common-icon-redx"); r.del:SetHighlightAtlas("common-icon-redx", "ADD")
+    r.del:SetScript("OnClick", function() for k, q in ipairs(G.people) do if q == r.p then table.remove(G.people, k) break end end G.update() end)
+    UI.tip(r.del, function() return "Remove from the list" end)
     UI.tip(r, function() return r.p and r.p.name, r.p and r.p.text end)
   end
-  f:Hide()
   local acc = 0
   f:SetScript("OnUpdate", function(_, dt) acc = acc + dt; if acc > 2 then acc = 0; G.update() end end)
 end
@@ -242,9 +273,40 @@ function G.toggle()
   if G.open then G.update() end
 end
 
+-- ---------------------------------------------------------------- you listed yourself in the Group Finder
+-- which of our battlegrounds a listing is for: the one that is selected here if it is among them, else the first
+function G.listed()
+  local e = ns.try(C_LFGList and C_LFGList.GetActiveEntryInfo)
+  local found
+  for _, id in ipairs(type(e) == "table" and ns.plain(e.activityIDs) or {}) do
+    local a = ns.try(C_LFGList.GetActivityInfoTable, ns.plain(id))
+    local bg = type(a) == "table" and ns.ZONES[ns.plain(a.mapID) or 0]
+    if bg == ns.db.group.bg then return bg end
+    found = found or bg
+  end
+  return found or nil
+end
+-- created: true for a new listing; also sent when an existing one changes or ends
+ns.on("LFG_LIST_ACTIVE_ENTRY_UPDATE", function(created)
+  local bg = G.listed()
+  local changed = bg ~= G.lastListed
+  G.lastListed = bg
+  if not bg or ns.bg or not ns.db.autoOpen then return end
+  -- a listing by your leader reaches you as well; that is their job, not yours
+  if IsInGroup() and not ns.try(UnitIsGroupLeader, "player") then return end
+  if ns.plain(created) then
+    setBG(bg)
+    ns.safely("listed", function()
+      if ns.Panel.built and not ns.bg and G.listed() then if G.open then G.update() else G.toggle() end end
+    end)
+  elseif changed and G.open then setBG(bg); G.update() end
+end)
+
 function G.copy()
   local e = G.frame.edit
-  e:SetText(G.frame.post.line or ""); e:Show(); e:SetFocus(); e:HighlightText()
+  if not G.frame.post.line then ns.print("the group is complete, nothing to ask for") return end
+  G.frame.post.text:Hide()
+  e:SetText(G.frame.post.line); e:Show(); e:SetFocus(); e:HighlightText()
   ns.print("press Ctrl+C, then paste it in the Group Finder (Battlegrounds)")
 end
 
@@ -264,24 +326,26 @@ function G.update()
   local list = roster()
   local slots, left = G.seat(o.bg, o.full, list)
   G.slots = slots
-  f.which.label:SetText(R[o.bg].name .. " >"); f.size.label:SetText(o.full and ("Full team of " .. size) or "Party of 5")
+  f.which.sync(); f.size.sync(); f.chan.sync()
+  f.count:SetText(string.format("Your group: %d of %d", #list, size) .. (#left > 0 and string.format(UI.GREY .. "   %d more than the plan needs|r", #left) or ""))
 
-  local lines, seen = { string.format("|cffffd100Your group: %d of %d|r", #list, size) }, {}
+  local n, seen = 0, {}
   for _, s in ipairs(slots) do
     local k = s.kind
     if not seen[k] then
-      seen[k] = true
+      seen[k] = true; n = n + 1
       local who, open = {}, 0
-      for _, q in ipairs(slots) do if q.kind == k then if q.p then who[#who + 1] = q.p.name else open = open + 1 end end end
-      lines[#lines + 1] = (open == 0 and "|cff60ff70ok|r  " or "|cffff9a7a" .. open .. " short|r  ") .. ASK[k][1]:gsub("%s*%(.*", "") .. (#who > 0 and ": " .. table.concat(who, ", ") or "")
+      for _, q in ipairs(slots) do if q.kind == k then if q.p then who[#who + 1] = ns.Teams.colored(q.p) else open = open + 1 end end end
+      local r = f.needs[n]
+      r.kind = k
+      r.role:SetAtlas(ROLEICON[k] or "groupfinder-icon-role-micro-dps")
+      r.text:SetText(NAME[k] .. (#who > 0 and ":  " .. table.concat(who, ", ") or ""))
+      r.ok:SetAtlas("common-icon-checkmark"); r.ok:SetShown(open == 0)
+      r.open:SetText(open > 0 and "need " .. open or "")
+      r:Show()
     end
   end
-  if #left > 0 then
-    local who = {}
-    for _, p in ipairs(left) do who[#who + 1] = p.name end
-    lines[#lines + 1] = "|cff8a93a0extra: " .. table.concat(who, ", ") .. "|r"
-  end
-  f.need:SetText(table.concat(lines, "\n"))
+  for i = n + 1, #f.needs do f.needs[i].kind = nil; f.needs[i]:Hide() end
   f.warn:SetText(table.concat(G.warnings(o.bg, size, list), "; "))
 
   local c = channel()
@@ -289,9 +353,8 @@ function G.update()
   UI.setLine(f.post, msg, c and msg and c.slash .. msg)
   f.post.text:SetText(msg or (#list >= size and "Group is complete. Ready check, then queue." or "Join a chat channel or a guild to post."))
   local ago = G.postedAt and GetTime() - G.postedAt
-  f.post.tag:SetText(not msg and "" or ago and ago < 60 and string.format("Posted %ds ago. Give people a minute.", ago) or "POST this")
-  f.post.bg:SetColorTexture(0.1, (ago and ago < 60) and 0.18 or 0.3, 0.2, 1)
-  f.chan.label:SetText(c and "To: " .. c.label or "no channel")
+  f.post.tag:SetText(not msg and "" or ago and ago < 60 and string.format("Posted %ds ago. Give people a minute.", ago) or "Click to post")
+  f.post.mark(msg ~= nil and not (ago and ago < 60))
 
   -- answers: the ones who fill a hole first; drop them after ten minutes, or once they are in
   local inside, show = {}, {}
@@ -304,10 +367,9 @@ function G.update()
     r.p = p
     r:SetShown(p ~= nil)
     if p then
-      local col = RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class or ""]
-      r.text:SetText((wanted(p) and "|cff60ff70+|r " or "  ") .. (col and col.colorStr and "|c" .. col.colorStr .. p.name .. "|r" or p.name) ..
-        (p.role == "HEALER" and " heal" or p.role == "TANK" and " tank" or "") .. "  |cff8a93a0" .. p.text .. "|r")
-      r.inv.label:SetText(p.invited and "Again" or "Invite")
+      r.role:SetAtlas(ns.Teams.ICON[p.role or "DAMAGER"]); r.role:SetShown(p.role ~= nil)
+      r.text:SetText(ns.Teams.colored(p) .. "  " .. (wanted(p) and UI.GREEN .. "fits|r  " or "") .. UI.GREY .. p.text .. "|r")
+      r.inv:SetText(p.invited and "Again" or "Invite")
     end
   end
 end

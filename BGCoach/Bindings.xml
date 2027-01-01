@@ -1,5 +1,6 @@
 <Bindings>
   <Binding name="CLICK BGCoachSend:LeftButton" header="BGCOACH" category="ADDONS"/>
+  <Binding name="CLICK BGCoachToggle:LeftButton" category="ADDONS"/>
   <Binding name="CLICK BGCoachPlay1:LeftButton" category="ADDONS"/>
   <Binding name="CLICK BGCoachPlay2:LeftButton" category="ADDONS"/>
   <Binding name="CLICK BGCoachPlay3:LeftButton" category="ADDONS"/>

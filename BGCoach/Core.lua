@@ -3,7 +3,8 @@ local ADDON, ns = ...
 BGCoach = ns
 
 ns.DEFAULTS = {
-  scale = 1, locked = false, calls = true, sound = true, note = true, tell = "whisper",  -- tell: whisper, chat or off
+  scale = 1, locked = false, calls = true, sound = true, note = true, autoOpen = true, mini = false,
+  brief = "both",        -- who hears the teams: both (teams in chat, key jobs by whisper), whisper, chat or off
   plan = { AB = 1, DI = 1, WSG = 1 }, pos = {},
   group = { bg = "WSG", full = false, channel = "auto", note = "" },
   roles = {},            -- your corrections: [player name] = role
@@ -83,10 +84,10 @@ end
 ns.on("ADDON_ACTION_BLOCKED", blocked)
 ns.on("ADDON_ACTION_FORBIDDEN", blocked)
 
-local ZONES = { [529] = "AB", [2107] = "AB", [1681] = "AB", [2177] = "AB", [489] = "WSG", [2106] = "WSG", [2997] = "DI" }
+ns.ZONES = { [529] = "AB", [2107] = "AB", [1681] = "AB", [2177] = "AB", [489] = "WSG", [2106] = "WSG", [2997] = "DI" }
 function ns.enterCheck()
   local _, kind, _, _, _, _, _, id = GetInstanceInfo()
-  local bg = ns.plain(kind) == "pvp" and ZONES[ns.plain(id) or 0] or nil
+  local bg = ns.plain(kind) == "pvp" and ns.ZONES[ns.plain(id) or 0] or nil
   if bg == ns.bg and not ns.testing then return end
   if ns.bg and not bg then ns.Peers.reset() end
   if not bg and ns.testing then return end
@@ -115,8 +116,10 @@ SlashCmdList.BGCECHO = function(msg) ns.print("|cffffffffwould send:|r " .. msg)
 SLASH_BGCOACH1, SLASH_BGCOACH2 = "/bgc", "/bgcoach"
 SlashCmdList.BGCOACH = function(msg)
   local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
-  if cmd == "" or cmd == "group" or cmd == "lfg" then ns.Group.toggle()
+  if cmd == "" and ns.Panel.bg then ns.Panel.toggle()
+  elseif cmd == "" or cmd == "group" or cmd == "lfg" then ns.Group.toggle()
   elseif cmd == "teams" then ns.Teams.toggle()
+  elseif cmd == "config" or cmd == "options" or cmd == "settings" then ns.Options.toggle()
   elseif cmd == "test" then ns.Panel.test(arg)
   elseif cmd == "lock" or cmd == "unlock" then ns.db.locked = cmd == "lock"; ns.print("windows " .. cmd .. "ed")
   elseif cmd == "calls" then ns.db.calls = not ns.db.calls; ns.Panel.refresh(); ns.print("callout buttons " .. (ns.db.calls and "on" or "off"))
@@ -127,6 +130,7 @@ SlashCmdList.BGCOACH = function(msg)
   elseif cmd == "reset" then ns.db.pos = {}; ns.db.scale = 1; ns.Panel.refresh(); ns.print("positions reset")
   elseif cmd == "dump" then ns.State.dump()
   else
-    ns.print("/bgc  group builder  |  teams  |  test ab, di, wsg or off  |  coach  |  note  |  calls  |  sound  |  lock, unlock  |  scale 1.2  |  reset  |  dump")
+    ns.print("/bgc  group builder, in a match: show or minimize  |  group  |  config  |  teams  |  test ab, di, wsg or off  |  coach  |  note  |  calls  |  sound  |  lock, unlock  |  scale 1.2  |  reset  |  dump")
   end
+  ns.Options.sync()
 end

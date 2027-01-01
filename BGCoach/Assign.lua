@@ -132,7 +132,7 @@ local function taskLine(task, short)
 end
 A.taskLine = taskLine
 
--- "TEAM 1 > LM: Anna, Bob, Carl + heal Dora"
+-- "TEAM 1 > LM: Anna, Bob, Carl + heal Dora; sneak GM: Eve". No "|": that is the game's escape character in chat.
 function A.lines(teams, short)
   local out = {}
   for t, team in ipairs(teams) do
@@ -140,7 +140,7 @@ function A.lines(teams, short)
     for _, task in ipairs(team) do
       if #task.players > 0 then parts[#parts + 1] = task.text .. ": " .. taskLine(task, short) end
     end
-    if #parts > 0 then out[#out + 1] = "TEAM " .. t .. " > " .. table.concat(parts, " | ") end
+    if #parts > 0 then out[#out + 1] = "TEAM " .. t .. " > " .. table.concat(parts, "; ") end
   end
   return out
 end
@@ -157,7 +157,7 @@ function A.pack(lines, max)
   for _, line in ipairs(lines) do
     while #line > max do
       local cut = max
-      while cut > 1 and not line:sub(cut, cut):find("[,|]") do cut = cut - 1 end
+      while cut > 1 and not line:sub(cut, cut):find("[,;]") do cut = cut - 1 end
       if cut <= 1 then cut = max end
       out[#out + 1] = line:sub(1, cut); line = "..." .. line:sub(cut + 1)
     end
@@ -170,8 +170,23 @@ function A.summary(plan, faction)
   return "PLAN: " .. plan.goal:gsub("%%s", faction == "Alliance" and "ST" or "Farm") .. ". " .. plan.tail
 end
 
--- Personal instructions. Returns { { name, key, line } }, the jobs that matter most first. key only changes when the
--- player's own job does, so nobody is told twice because someone else joined.
+-- How to do a job that decides matches, for somebody who already knows from chat what the job is. nil for the others.
+function A.detail(team, task, p, short)
+  local text = task.tip
+  if A.isHealer(p) and task.healTip ~= nil then text = task.healTip end   -- false: this tip is not for healers
+  if not text then return end
+  local carrier, healer
+  for _, t in ipairs(team) do for _, q in ipairs(t.players) do
+    if t.carrier then carrier = carrier or q elseif q ~= p and A.isHealer(q) then healer = healer or q end
+  end end
+  local function name(q, other) return q and (short[q.name] or q.name) or other end
+  local names = { carrier = name(carrier, "the carrier"), healer = name(healer, "a healer") }
+  return (text:gsub("{(%a+)}", names))
+end
+
+-- Personal instructions. Returns { { name, key, line, detail } }, the jobs that matter most first. line is complete, detail
+-- is for who read the teams in chat. key only changes when the player's own job does, so nobody is told twice because
+-- someone else joined.
 local ADVICE = {
   carrier = "You carry the flag: wait for your healer, don't go in alone.",
   guard = "Stay on that flag all game and call INC + number.",
@@ -199,7 +214,7 @@ function A.whispers(teams, short, max)
         local line = head .. mates .. (tip ~= "" and " " .. tip or "")
         if #line > max then line = head .. (tip ~= "" and " " .. tip or "") end
         local rank = task.carrier and 1 or task.trait == "guard" and 2 or task.defend and 3 or heals and 4 or task.trait == "fast" and 5 or 6
-        if not p.me then out[#out + 1] = { name = p.name, key = t .. ":" .. task.text, line = line, rank = rank, i = #out } end
+        if not p.me then out[#out + 1] = { name = p.name, key = t .. ":" .. task.text, line = line, detail = A.detail(team, task, p, short), rank = rank, i = #out } end
       end
     end
   end

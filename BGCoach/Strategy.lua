@@ -156,7 +156,7 @@ function S.AB(s, add)
     local more = f.need - s.ob
     add("push", 70, "TAKE " .. label(s, first), outlook(f) .. string.format(" %d bases win it%s.", f.need, more > 1 and (", so " .. more .. " more") or ""),
       strikeMsg(s, first, string.format("We need %d bases. PUSH %s", f.need, label(s, first)), "2 stay on each of ours."), first)
-    add("fake", 44, "OR FAKE IT", "If that base is full, make noise there and take the one they leave.",
+    add("fake", 44, "FAKE " .. label(s, first), "If that base is full, make noise there and take the one they leave.",
       string.format("FAKE %s with 3 loud players%s", label(s, first), second and (", main group takes " .. label(s, second) .. " when they leave it.") or ", main group follows when they leave."), second)
   end
 end

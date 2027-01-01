@@ -3,7 +3,9 @@ local _, ns = ...
 local A, UI, R = ns.Assign, ns.UI, ns.Rules
 local T = { rev = 0 }
 ns.Teams = T
-local ROLE = { HEALER = "|cff60ff70heal|r", TANK = "|cff6fb7fftank/FC|r", DAMAGER = "|cffff9a7adps|r" }
+local ICON = { HEALER = "groupfinder-icon-role-micro-heal", TANK = "groupfinder-icon-role-micro-tank", DAMAGER = "groupfinder-icon-role-micro-dps" }
+T.ICON = ICON
+T.PICTURE = "Interface\\Icons\\INV_Misc_GroupLooking"
 local NEXT = { HEALER = "TANK", TANK = "DAMAGER", DAMAGER = "HEALER" }
 
 function T.reset()
@@ -14,7 +16,8 @@ function T.reset()
 end
 
 -- forget what was sent, and start again with the plan
-function T.restart() T.planSent, T.told, T.step = nil, {}, 1 end
+-- told: [name] = the job they heard by whisper. posted: [name] = the job the chat heard, once all team lines are out.
+function T.restart() T.planSent, T.told, T.posted, T.step = nil, {}, nil, 1 end
 T.restart()
 
 local function fullName(unit)
@@ -60,6 +63,11 @@ end
 T.NOTE = " [BG Coach addon]"
 function T.planLine(plan) return A.summary(plan, ns.faction()) .. (ns.db.note and T.NOTE or "") end
 
+-- the name in the colour of the class
+function T.colored(p)
+  local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class or ""]
+  return c and c.colorStr and "|c" .. c.colorStr .. p.name .. "|r" or p.name
+end
 local function bg() return ns.bg or ns.testing and ns.testing.bg or ns.db.group.bg end
 function T.plan()
   local list = ns.Plays.openers[bg()]
@@ -89,32 +97,42 @@ function T.follow()
   if T.frame and T.frame:IsShown() then T.draw() end
 end
 
--- What still has to be said, one click at a time: { show = text, macro = ..., done = function, left = clicks to go }.
--- First the plan in chat, then the teams: whispered to each player, or as team lines in chat (db.tell).
-local function whisper(w)
-  if ns.testing then return "/bgcecho (whisper to " .. w.name .. ") " .. w.line end
-  return "/w " .. w.name .. " " .. w.line
+-- What still has to be said, one click at a time: { does = "send the teams", show = text, macro = ..., done = function,
+-- left = clicks to go }. First the plan. Then the teams in chat, so that everybody knows who goes where. Then a whisper with
+-- the details for the few jobs that decide matches, and the whole story for who joined later. db.brief leaves parts out.
+local function whisper(w, line)
+  if ns.testing then return "/bgcecho (to " .. w.name .. ") " .. line end
+  return "/w " .. w.name .. " " .. line
 end
+local function key(t, task) return t .. ":" .. task.text end
 function T.outbox()
-  local out = {}
-  if not T.teams or ns.db.tell == "off" then return out end
-  if ns.db.tell == "chat" then
+  local out, mode = {}, ns.db.brief
+  if not T.teams or mode == "off" then return out end
+  if mode ~= "whisper" and not T.posted then
     local lines = A.pack(A.lines(T.teams, T.short), ns.MAX)
     for i = T.step, #lines do
-      out[#out + 1] = { show = lines[i], macro = ns.slash() .. lines[i], done = function() T.step = i + 1; T.sent = true
-        for _, w in ipairs(A.whispers(T.teams, T.short, 200)) do T.told[w.name] = w.key end end }
+      out[#out + 1] = { does = "send the teams", icon = T.PICTURE, show = lines[i], macro = ns.slash() .. lines[i], done = function()
+        T.step = i + 1; T.sent = true
+        if i < #lines then return end
+        T.posted = {}
+        for t, team in ipairs(T.teams) do for _, task in ipairs(team) do for _, p in ipairs(task.players) do T.posted[p.name] = key(t, task) end end end
+      end }
     end
-    return out
   end
+  if mode == "chat" then return out end
   for _, w in ipairs(A.whispers(T.teams, T.short, 190)) do
-    if T.told[w.name] ~= w.key then
-      local m, last = whisper(w), out[#out]
-      local text = "|cffff9ad5To " .. (T.short[w.name] or w.name) .. ":|r " .. w.line
-      if last and #last.macro + 1 + #m <= 255 then
-        last.macro, last.show = last.macro .. "\n" .. m, last.show .. "\n" .. text
-        table.insert(last.who, w)
+    local knows = mode == "both" and not T.posted or T.posted and T.posted[w.name] == w.key
+    local line = w.line
+    if knows then line = w.detail end
+    if line and T.told[w.name] ~= w.key then
+      local m, into = whisper(w, line), nil
+      local text = "|cffff9ad5To " .. (T.short[w.name] or w.name) .. ":|r " .. line
+      for _, e in ipairs(out) do if not into and e.who and #e.macro + 1 + #m <= 255 then into = e end end
+      if into then
+        into.macro, into.show = into.macro .. "\n" .. m, into.show .. "\n" .. text
+        table.insert(into.who, w)
       else
-        local e = { macro = m, show = text, who = { w } }
+        local e = { does = "whisper jobs", icon = "Interface\\Icons\\INV_Letter_15", macro = m, show = text, who = { w } }
         e.done = function() for _, x in ipairs(e.who) do T.told[x.name] = x.key end T.sent = true end
         out[#out + 1] = e
       end
@@ -122,27 +140,32 @@ function T.outbox()
   end
   return out
 end
--- the player's own job: nobody whispers it to the coach
+-- the player's own job and how to do it: nobody whispers that to the coach
 function T.myJob()
   for t, team in ipairs(T.teams or {}) do for _, task in ipairs(team) do for _, p in ipairs(task.players) do
-    if p.me then return "You: TEAM " .. t .. ", " .. task.text .. "." end
+    if p.me then return "You: TEAM " .. t .. ", " .. task.text .. ".", A.detail(team, task, p, T.short) end
   end end end
 end
 function T.next(plan, live)
   local list = {}
   if not live and not T.planSent then
     local line = T.planLine(plan)
-    list[1] = { show = line, macro = ns.slash() .. line, done = function() T.planSent = true; ns.Peers.send("P|" .. bg() .. "|" .. ns.db.plan[bg()]) end }
+    list[1] = { does = "send the plan", show = line, macro = ns.slash() .. line, done = function() T.planSent = true; ns.Peers.send("P|" .. bg() .. "|" .. ns.db.plan[bg()]) end }
   end
-  -- during the match only speak up for people who joined after the teams were sent
-  if not live or (T.sent and ns.db.tell == "whisper") then
+  -- during the match only finish what was started, and speak up for people who joined after that
+  if not live or T.sent then
     for _, e in ipairs(T.outbox()) do list[#list + 1] = e end
   end
   if list[1] then list[1].left = #list end
   return list[1]
 end
-local TELL = { whisper = "chat", chat = "off", off = "whisper" }
-T.TELL = { whisper = "Tell: whisper", chat = "Tell: chat", off = "Tell: plan only" }
+T.BRIEF = { { "both", "Chat, then whispers" }, { "chat", "Only chat" }, { "whisper", "Only whispers" }, { "off", "Only the plan" } }
+function T.setBrief(v)
+  ns.db.brief = v; T.step = 1
+  if ns.Panel.bg then ns.Panel.update() end
+  ns.Options.sync()
+  if T.frame then T.frame.brief.sync() end
+end
 
 -- a team was sent to another base: remember it, so the next order makes sense
 function T.move(target)
@@ -152,7 +175,8 @@ function T.move(target)
   for _, task in ipairs(t and T.teams[t] or {}) do
     if task.trait ~= "guard" then
       task.base = target; task.text = R[s.bg].label[target]
-      for _, p in ipairs(task.players) do T.told[p.name] = t .. ":" .. task.text end -- the chat line told them
+      task.tip, task.healTip = nil, nil
+      for _, p in ipairs(task.players) do T.told[p.name] = key(t, task) end -- the chat line told them
     end
   end
   if T.frame and T.frame:IsShown() then T.draw() end
@@ -193,16 +217,18 @@ ns.on("GROUP_ROSTER_UPDATE", function()
 end)
 
 -- ---------------------------------------------------------------- window
+local W, ROW = 340, 17
 local function line(f, i)
   local b = f.lines[i]
   if b then return b end
-  b = CreateFrame("Button", nil, f)
+  b = CreateFrame("Button", nil, f.list)
   f.lines[i] = b
-  b:SetSize(284, 15); b:SetPoint("TOPLEFT", 8, -28 - (i - 1) * 15)
+  b:SetSize(W - 28, ROW); b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * ROW)
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
   b.sel = b:CreateTexture(nil, "BACKGROUND"); b.sel:SetAllPoints(); b.sel:SetColorTexture(1, 0.82, 0, 0.25)
-  b.text = UI.text(b, 10); b.text:SetPoint("LEFT"); b.text:SetWidth(210); b.text:SetWordWrap(false)
-  b.role = UI.text(b, 10); b.role:SetPoint("RIGHT"); b.role:SetWidth(66); b.role:SetJustifyH("RIGHT")
+  b.role = UI.icon(b, 14); b.role:SetPoint("LEFT", 12, 0)
+  b.text = UI.text(b, "GameFontHighlightSmall", nil, 1)
   b:SetScript("OnClick", function(self, button) ns.run(T.click, self, button) end)
   UI.tip(b, function(self) if self.player then return self.player.name, "Right click: change the role (and make the teams again).\nLeft click two players: swap them." end end)
   return b
@@ -222,69 +248,65 @@ function T.click(b, button)
       local i, k
       for n, x in ipairs(task.players) do if x.name == q.name then i = n end end
       for n, x in ipairs(b.task.players) do if x.name == p.name then k = n end end
-      if i and k then task.players[i], b.task.players[k] = p, q; T.rev = T.rev + 1; T.step = 1 end
+      if i and k then task.players[i], b.task.players[k] = p, q
+        T.rev = T.rev + 1
+        -- teams already in chat stay there and the two get a whisper; otherwise start the team lines again
+        if ns.db.brief == "chat" or not T.posted then T.step, T.posted = 1, nil end
+      end
     end
     T.draw()
   end
 end
 
+local function heading(f, n, text)
+  local h = line(f, n)
+  h.player, h.task = nil, nil
+  h.text:SetFontObject("GameFontNormalSmall"); h.text:ClearAllPoints(); h.text:SetPoint("LEFT", 2, 0); h.text:SetWidth(W - 34); h.text:SetText(text)
+  h.role:Hide(); h.sel:Hide(); h:Show()
+end
 function T.draw()
   local f = T.frame
   local n = 0
-  f.title:SetText("Teams: " .. T.plan().name)
+  f.plan.sync(); f.brief.sync()
   for t, team in ipairs(T.teams or {}) do
     for _, task in ipairs(team) do
       n = n + 1
-      local h = line(f, n)
-      h.player, h.task = nil, nil
-      h.text:SetWidth(280); h.text:SetText("|cff66e0ffTEAM " .. t .. "|r  |cffffd100" .. task.text .. "|r"); h.role:SetText(""); h.sel:Hide(); h:Show()
+      heading(f, n, "Team " .. t .. ": |cffffffff" .. task.text .. "|r")
       for _, p in ipairs(task.players) do
         n = n + 1
         local b = line(f, n)
         b.player, b.task = p, task
-        local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
-        b.text:SetWidth(210)
-        b.text:SetText("   " .. (c and c.colorStr and ("|c" .. c.colorStr .. p.name .. "|r") or p.name))
-        b.role:SetText(p.role and ROLE[p.role] or A.isHealer(p) and ROLE.HEALER .. "?" or "|cff8a93a0?|r")
+        b.text:SetFontObject("GameFontHighlightSmall"); b.text:ClearAllPoints(); b.text:SetPoint("LEFT", 32, 0); b.text:SetWidth(W - 64)
+        b.text:SetText(T.colored(p) .. (p.role and "" or UI.GREY .. "  no role set|r"))
+        b.role:SetAtlas(ICON[p.role or A.isHealer(p) and "HEALER" or "DAMAGER"]); b.role:SetDesaturated(not p.role); b.role:Show()
         b.sel:SetShown(T.picked and T.picked[2].name == p.name or false)
         b:Show()
       end
     end
   end
-  if n == 0 then
-    n = 1
-    local h = line(f, 1)
-    h.player = nil; h.text:SetWidth(280); h.text:SetText("Join a group of 3 or more to make teams."); h.role:SetText(""); h.sel:Hide(); h:Show()
-  end
+  if n == 0 then n = 1; heading(f, 1, "Join a group of three or more to make teams.") end
   for i = n + 1, #f.lines do f.lines[i]:Hide() end
-  f.foot:SetPoint("TOPLEFT", 8, -34 - n * 15)
-  f:SetHeight(n * 15 + 62)
+  f.list:SetHeight(n * ROW + 12)
+  f:SetHeight(n * ROW + 12 + 60 + 62)
 end
 
 function T.toggle()
   if not ns.Panel.built then return end
   local f = T.frame
   if not f then
-    f = CreateFrame("Frame", "BGCoachTeams", UIParent)
+    f = UI.window("BGCoachTeams", "Teams", T.PICTURE, W, 300, "teams", 60, 40)
     T.frame = f
     f.lines = {}
-    f:SetFrameStrata("HIGH"); f:SetWidth(300); UI.back(f, 0.94); UI.movable(f, "teams", 120, 60)
-    f.title = UI.text(f, 12, 0.4, 0.88, 1); f.title:SetPoint("TOPLEFT", 8, -8)
-    local x = UI.button(f, "x", 18, function() f:Hide() end); x:SetPoint("TOPRIGHT", -5, -5)
-    f.foot = CreateFrame("Frame", nil, f); f.foot:SetSize(284, 20)
-    local a = UI.button(f.foot, "Make again", 68, function() T.rebuild(); ns.Panel.restart() end); a:SetPoint("LEFT")
-    local b = UI.button(f.foot, "Plan >", 52, function()
-      if ns.Panel.bg then ns.Panel.nextPlan() return end
-      local k = bg(); ns.db.plan[k] = ns.db.plan[k] % #ns.Plays.openers[k] + 1; T.rebuild(); ns.Group.update()
-    end); b:SetPoint("LEFT", 72, 0)
-    local c = UI.button(f.foot, "Sort raid", 62, function() ns.run(T.sort) end); c:SetPoint("LEFT", 128, 0)
-    local d = UI.button(f.foot, T.TELL[ns.db.tell], 90, function(self)
-      ns.db.tell = TELL[ns.db.tell] or "whisper"; self.label:SetText(T.TELL[ns.db.tell])
-      T.step = 1; if ns.Panel.bg then ns.Panel.update() end
-    end); d:SetPoint("LEFT", 194, 0)
-    UI.tip(d, function() return "How players hear their job", "Whisper: each player gets a personal line, one or two players per click, the key jobs first.\nChat: one line per team for everyone.\nPlan only: just the plan in chat." end)
+    f.plan = UI.dropdown(f, 150, function() return ns.Panel.plans(bg()) end, function() return ns.db.plan[bg()] end, function(i) ns.Panel.setPlan(bg(), i); ns.Group.update() end)
+    f.plan:SetPoint("TOPLEFT", 176, -29)
+    local l = UI.text(f, "GameFontNormal"); l:SetPoint("TOPRIGHT", f.plan, "TOPLEFT", -6, -6); l:SetText("Plan:")
+    f.list = UI.inset(f); f.list:SetPoint("TOPLEFT", 8, -60); f.list:SetSize(W - 16, 100)
+    f.brief = UI.dropdown(f, 150, function() return T.BRIEF end, function() return ns.db.brief end, T.setBrief); f.brief:SetPoint("BOTTOMLEFT", 176, 33)
+    local m = UI.text(f, "GameFontNormal"); m:SetPoint("TOPRIGHT", f.brief, "TOPLEFT", -6, -6); m:SetText("Tell the team:")
+    local a = UI.button(f, "Make again", 110, function() T.rebuild(); ns.Panel.restart() end); a:SetPoint("BOTTOMLEFT", 8, 8)
+    local c = UI.button(f, "Sort raid", 110, function() ns.run(T.sort) end); c:SetPoint("BOTTOMRIGHT", -12, 8)
+    UI.tip(a, function() return "Make again", "Deals the teams out again with the current players, roles and plan." end)
     UI.tip(c, function() return "Sort raid groups", "Puts team 1 in raid group 1, team 2 in group 2 and so on. Leader or assistant only." end)
-    f:Hide()
   end
   if f:IsShown() then f:Hide() return end
   f.place()
