@@ -4,9 +4,12 @@ BGCoach = ns
 
 ns.DEFAULTS = {
   scale = 1, locked = false, calls = true, sound = true, note = true, autoOpen = true, mini = false,
+  arrange = true,        -- leading the raid: move players so that the raid groups are the teams
   brief = "both",        -- who hears the teams: both (teams in chat, key jobs by whisper), whisper, chat or off
   plan = { AB = 1, DI = 1, WSG = 1 }, pos = {},
   group = { bg = "WSG", full = false, channel = "auto", note = "" },
+  wording = "auto",      -- auto, premade or strangers
+  home = {},             -- who was in your group outside the battleground: [name] = true
   roles = {},            -- your corrections: [player name] = role
 }
 
@@ -108,7 +111,12 @@ function ns.slash()
   if IsInGroup() then return "/p " end
   return "/bgcecho "
 end
-ns.MAX = 240
+ns.MAX = 255            -- what the game lets one click do, in characters
+-- a message as a macro: every line of it is a chat line
+function ns.macro(text)
+  local p = ns.slash()
+  return p .. text:gsub("\n", "\n" .. p)
+end
 
 SLASH_BGCECHO1 = "/bgcecho"
 SlashCmdList.BGCECHO = function(msg) ns.print("|cffffffffwould send:|r " .. msg) end

@@ -8,7 +8,7 @@ local ICON = "Interface\\Icons\\INV_Misc_Book_09"
 
 local HELP = {
   { "You click, it talks", "The game does not let addons chat in a battleground. Every line waits on a button until you click it, or press the key you gave it under Options > Keybindings > BG Coach." },
-  { "Before the gates open", "Click the message box until it says \"All sent\". The plan and the teams go to chat. Then the key players (carrier and healer, guards, defenders) get a whisper on how to do their job." },
+  { "Before the gates open", "Click the message box until it says \"All sent\". The plan goes to chat, then one line per raid group. The key players (carrier and healer, guards, defenders) get a whisper that explains their job." },
   { "During the match", "The window says what to do next and why. In combat the game locks the message box, so click the icon that lights up. The buttons at the top right shrink the window to one button that sends the same advice, or close it. /bgc brings it back." },
   { "One coach per team", "If somebody else already sent a plan, click \"You coach\" to step back. Everyone can use the callouts." },
   { "Finding a group", "List yourself for a battleground in the Group Finder and the group builder opens. It shows which roles are missing and who answered. Addons can't fill in the listing, so use Copy text for the comment." },
@@ -18,12 +18,12 @@ local function apply() if ns.Panel.built then ns.Panel.refresh(); ns.Group.updat
 local function flag(key) return function() return ns.db[key] end, function(v) ns.db[key] = v; apply() end end
 
 local function build()
-  local f = UI.window("BGCoachOptions", "BG Coach", ICON, 640, 448, "options", 0, 40)
+  local f = UI.window("BGCoachOptions", "BG Coach", ICON, 640, 505, "options", 0, 40)
   O.frame = f
   local P = UI.PAD
   local a, h = UI.inset(f), UI.inset(f)
-  a:SetPoint("TOPLEFT", 8, -60); a:SetSize(306, 352)
-  h:SetPoint("TOPLEFT", 320, -60); h:SetSize(312, 352)
+  a:SetPoint("TOPLEFT", 8, -60); a:SetSize(306, 409)
+  h:SetPoint("TOPLEFT", 320, -60); h:SetSize(312, 409)
   local ta, th = UI.text(f, "GameFontNormalLarge"), UI.text(f, "GameFontNormalLarge")
   ta:SetPoint("TOPLEFT", 66, -34); ta:SetText("Settings"); th:SetPoint("TOPLEFT", 326, -34); th:SetText("How it works")
 
@@ -40,6 +40,7 @@ local function build()
   check("Name the addon behind the plan", "Adds \"" .. ns.Teams.NOTE:gsub("^ ", "") .. "\" to the plan, once per match. It tells others where the plan comes from, and other users that somebody already coaches.", flag("note"))
   check("Lock the windows", "So that you don't drag them by accident.", flag("locked"))
   check("Shrink the match window to one button", "The button sends the same advice. In combat it can't change, so open the window for the play icons. There is also a key for it under Options > Keybindings.", flag("mini"))
+  check("Arrange the raid groups before a match", "Only when you lead the raid and coach. Every team becomes one raid group, so that the orders can say GROUP 1 instead of five names. Parties stay together where possible.", flag("arrange"))
   y = y - 8
   local function drop(label, options, get, set)
     local t = UI.text(a, "GameFontNormal"); t:SetPoint("TOPLEFT", 14, y - 6); t:SetText(label)
@@ -53,6 +54,8 @@ local function build()
   end
   drop("Window size", function() return { { 0.8, "80%" }, { 0.9, "90%" }, { 1, "100%" }, { 1.1, "110%" }, { 1.25, "125%" }, { 1.5, "150%" } } end,
     function() return ns.db.scale end, function(v) ns.db.scale = v; apply(); f.place() end)
+  drop("Wording", function() return { { "auto", "Automatic" }, { "premade", "Jargon (premade)" }, { "strangers", "Plain (strangers)" } } end,
+    function() return ns.db.wording end, function(v) ns.db.wording = v; apply() end)
 
   local last = h
   for i, x in ipairs(HELP) do

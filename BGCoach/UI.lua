@@ -175,7 +175,7 @@ end
 function UI.setLine(b, line, macro)
   if InCombatLockdown() then return false end
   b.line = line and line ~= "" and line or nil
-  local m = b.line and (macro or ns.slash() .. b.line) or ""
+  local m = b.line and (macro or ns.macro(b.line)) or ""
   if b.macro ~= m then b.macro = m; b:SetAttribute("macrotext", m) end
   return true
 end

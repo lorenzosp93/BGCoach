@@ -20,12 +20,33 @@ local function people(k, roles)
   return t
 end
 
--- texts
+-- The same message in jargon: same lines, groups, names and times, never longer.
+local used, shown = {}, {}
+local function jargon(text, names)
+  if shown[text] then return end
+  local t = text
+  for i, x in ipairs(P.JARGON) do local k; t, k = t:gsub(x[1], x[2]); if k > 0 then used[i] = true end end
+  eq(P.word(text, true), t, "word"); eq(P.word(text, false), text, "plain")
+  local function marks(y) local m = {} for _, l in ipairs { "\n", "GROUP %d", "TEAM %d", "%d+:%d%d", "NameX%u+" } do for z in y:gmatch(l) do m[z] = (m[z] or 0) + 1 end end return m end
+  local a, b = marks(text), marks(t)
+  for k, v in pairs(a) do ok(k:find("NameX") and b[k] or b[k] == v, "lost '" .. k .. "' in: " .. t) end
+  ok(#t <= #text, "longer: " .. t); ok(not t:find("%%"), "pattern left: " .. t)
+  shown[text] = t
+end
+-- texts: what a stranger has to understand in the middle of a fight. At most three short lines, no slang, and one click
+-- must be able to send it (255 characters, /bgcecho is the longest command).
+local SLANG = { "peel", "float", "roam", "trickl", "EFC", "FC", "cap", "caps", "LM", "BS", "GM", "ST", "efc", "rez", "mid", "INC +", "poke", "tag", "//", ">", "+" }
+local function clear(text, what, calls)
+  local lines, size = 0, 0
+  for l in (text .. "\n"):gmatch("(.-)\n") do lines = lines + 1; size = size + 10 + #l; ok(#l <= 125, what .. ": line of " .. #l .. ": " .. l); ok(l:find("[%.!%d]$") or calls or l:find("%]$"), what .. ": no end: " .. l) end
+  ok(lines <= 3, what .. ": " .. lines .. " lines"); ok(size - 1 <= 255, what .. ": too long for one click: " .. text)
+  for _, w in ipairs(SLANG) do ok(not (" " .. text .. " "):find("[%s%p]" .. w:gsub("%p", "%%%0") .. "[%s%p]"), what .. ": slang '" .. w .. "': " .. text) end
+end
 for bg, list in pairs(P) do if type(list) == "table" and list[1] and list[1].id then
   ok(#list <= 12, bg .. " has more plays than buttons")
-  for _, p in ipairs(list) do ok(#p.text <= 240, bg .. " " .. p.id .. " too long") end
+  for _, p in ipairs(list) do if p.id ~= "open" then clear(p.text, bg .. " " .. p.id); jargon(p.text) end end
 end end
-for bg, rows in pairs(P.calls) do local c = 0; ok(#rows <= 5, "rows") for _, r in ipairs(rows) do for _, x in ipairs(r) do c = c + 1; ok(#x.text <= 240, "call") end end ok(c <= 25, bg .. " calls " .. c) end
+for bg, rows in pairs(P.calls) do local c = 0; ok(#rows <= 5, "rows") for _, r in ipairs(rows) do for _, x in ipairs(r) do c = c + 1; clear(x.text, "call", true); jargon(x.text) end end ok(c <= 25, bg .. " calls " .. c) end
 
 -- scoring
 eq(({ R.project("AB", { us = 0, them = 0, ob = 3, tb = 2 }) })[2], 1200, "3 bases win in 20 minutes")
@@ -47,14 +68,66 @@ for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for size = 
   eq(count, size, bg .. "/" .. plan.name .. " size " .. size .. " placed"); eq(#rest, 0, "left over")
   if size == R[bg].size then ok(A.raidGroups(teams), bg .. "/" .. plan.name .. " fits raid groups") end
   local short = A.shortNames(pl)
-  for _, l in ipairs(A.pack(A.lines(teams, short), 240)) do ok(#l <= 240, "line length " .. #l) end
-  local w = A.whispers(teams, short, 190)
-  eq(#w, size - 1, "whispers to everyone but me")
-  for _, x in ipairs(w) do ok(#x.line <= 190, "whisper length"); ok(not x.detail or #x.detail <= 120 and not x.detail:find("[{}]"), "detail: " .. tostring(x.detail)) end
-  ok(#A.summary(plan, f) + #T.NOTE <= 240, "summary " .. plan.name .. " " .. #A.summary(plan, f))
+  for _, l in ipairs(A.pack(A.lines(teams, short), 4, 255)) do local sum = -1 for _, x in ipairs(l) do sum = sum + 5 + #x end; ok(sum <= 255, "click length " .. sum) end
+  local full = {}; local function room(name) return 255 - #name - 4 end
+  local w = A.whispers(teams, short, room)
+  eq(#w, size, "a whisper for everyone")
+  for _, x in ipairs(w) do
+    ok(#x.line <= room(x.name), "whisper length"); ok(x.line:find("[%.!]$") and x.line:find("Your job: "), "whole sentences: " .. x.line); ok(not x.line:find("[{}]"), "filled in: " .. x.line)
+    full[#full + 1] = x.name
+  end
+  clear(A.summary(plan, f) .. T.NOTE, "summary " .. plan.name)
   table.remove(pl, 2); pl[#pl + 1] = { name = "Newbie Late", class = "PRIEST" }
   local ch, new = A.reconcile(teams, pl)
   ok(ch and #new == 1 and new[1].p.name == "Newbie Late", "reconcile places the new player")
+end end end end
+
+-- raid groups as teams: everyone stays in their own group, every job that matters is there, and only the leader moves people
+local function count(teams, what) local k = 0 for _, t in ipairs(teams) do for _, task in ipairs(t) do if what(task) then k = k + #task.players end end end return k end
+local moved, tried = 0, 0
+for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for size = 3, R[bg].size do for rep = 1, 6 do
+  local pl, left, g = people(size, rep % 2 == 0), size, 0
+  local i = 1
+  while left > 0 do g = g + 1; local k = rep <= 3 and math.min(5, left) or math.min(left, math.random(2, 5)); for _ = 1, k do pl[i].group = g; i = i + 1 end left = left - k end
+  for _, move in ipairs { false, true } do
+    local teams = A.parties(plan, pl, "Horde", move)
+    if g > #plan.teams(size, "Horde") then ok(not teams, "too many groups")
+    else
+      local seen, sizes = 0, {}
+      for _, t in ipairs(teams) do for _, task in ipairs(t) do
+        eq(#task.players, task.n, bg .. "/" .. plan.name .. " " .. size .. " job filled")
+        for _, p in ipairs(task.players) do seen = seen + 1; sizes[t.group] = (sizes[t.group] or 0) + 1; if move then if p.group ~= t.group then moved = moved + 1 end else eq(p.group, t.group, "stays in the party") end end
+      end end
+      if move then tried = tried + size end
+      eq(seen, size, "everyone has a job")
+      for k, n in pairs(sizes) do local have = 0 for _, p in ipairs(pl) do if p.group == k then have = have + 1 end end eq(n, have, "groups keep their size") end
+      if size >= 6 then
+        local want = plan.teams(size, "Horde")
+        for _, t in ipairs(want) do for _, task in ipairs(t) do task.players = {} for k = 1, task.n do task.players[k] = k end end end
+        for _, kind in ipairs { "guard" } do eq(count(teams, function(x) return x.trait == kind end), count(want, function(x) return x.trait == kind end), plan.name .. " " .. size .. " " .. kind) end
+        eq(count(teams, function(x) return x.carrier end), count(want, function(x) return x.carrier end), plan.name .. " carrier")
+      end
+      for _, l in ipairs(A.lines(teams, A.shortNames(pl))) do ok(l:find("^GROUP %d"), "says the group: " .. l); ok(#l <= 150, "short line: " .. l) end
+    end
+  end
+end end end end
+out(string.format("raid leader moves %d%% of the players in random groups\n", moved / tried * 100))
+do -- a good premade is left alone; a group without its healer gets one
+  local pl, c = {}, { "PRIEST", "WARRIOR", "MAGE", "WARLOCK", "HUNTER", "PALADIN", "WARRIOR", "MAGE", "WARLOCK", "HUNTER", "SHAMAN", "ROGUE", "DRUID", "HUNTER", "MAGE" }
+  for i, x in ipairs(c) do pl[i] = { name = "P" .. string.char(64 + i), class = x, group = math.ceil(i / 5), role = (i % 5 == 1) and "HEALER" or x == "WARRIOR" and "TANK" or "DAMAGER" } end
+  local function away(t) local k = 0 for _, team in ipairs(t) do for _, task in ipairs(team) do for _, p in ipairs(task.players) do if p.group ~= team.group then k = k + 1 end end end end return k end
+  eq(away(A.parties(P.openers.AB[1], pl, "Alliance", true)), 0, "nobody moves")
+  pl[1].group, pl[7].group = 2, 1
+  local t = A.parties(P.openers.AB[1], pl, "Alliance", true); eq(away(t), 2, "one swap repairs it")
+  for _, l in ipairs(A.lines(t, {})) do out("  ", l, "\n") end
+end
+
+-- every plan, line and whisper in jargon
+for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _, f in ipairs { "Alliance", "Horde" } do for rep = 1, 20 do
+  local pl = people(R[bg].size, true); for i, p in ipairs(pl) do p.name, p.group = "NameX" .. string.char(64 + i), math.ceil(i / 5) end
+  local t = A.parties(plan, pl, f); jargon(A.summary(plan, f))
+  for _, l in ipairs(A.lines(t, {})) do jargon(l) end
+  for _, x in ipairs(A.whispers(t, {}, function() return 220 end)) do jargon(x.line) end
 end end end end
 
 -- two copies must make the same teams, whatever order the raid comes in
@@ -64,6 +137,10 @@ for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _ = 1, 
   local one = text(A.build(plan, pl, "Horde"))
   for i = #pl, 2, -1 do local k = math.random(i); pl[i], pl[k] = pl[k], pl[i] end
   eq(text(A.build(plan, pl, "Horde")), one, "same teams on every copy")
+  for i, p in ipairs(pl) do p.group = (i - 1) % math.ceil(#pl / 5) + 1 end
+  local two = text(A.parties(plan, pl, "Horde", true))
+  for i = #pl, 2, -1 do local k = math.random(i); pl[i], pl[k] = pl[k], pl[i] end
+  eq(text(A.parties(plan, pl, "Horde", true)), two, "same groups on every copy")
 end end end
 
 -- healers are spread and no healer sits alone at home when it can be avoided
@@ -98,14 +175,16 @@ for i = 1, 20000 do
       if b.attacker then table.insert(s.pending, { side = b.attacker, left = b.left or 30 }) end end
     if bg == "DI" then s.carrier = pick { "us", "them", "none" }; if s.carrier == "none" then s.carrier = nil; s.flagDown = pick { 10, nil } end end
   end
-  if i % 2 == 0 then local pl = people(R[bg].size, true); s.teams = A.build(pick(P.openers[bg]), pl, s.faction); s.short = A.shortNames(pl) end
+  if i % 2 == 0 then local pl = people(R[bg].size, true); if i % 4 == 0 then for k, p in ipairs(pl) do p.group = math.ceil(k / 5) end end s.teams = A.parties(pick(P.openers[bg]), pl, s.faction) or A.build(pick(P.openers[bg]), pl, s.faction); s.short = A.shortNames(pl) end
   local good, list = pcall(S.advise, s)
+  if good and i % 4 ~= 2 then for _, a in ipairs(list) do jargon(a.msg) end end
   ok(good, "advise: " .. tostring(list))
   if good then
     ok(#list > 0, "no advice for " .. bg .. " " .. tostring(s.us) .. " " .. tostring(s.ob) .. ":" .. tostring(s.tb))
     for _, a in ipairs(list) do
       plays[bg .. a.play] = true
-      ok(#a.msg > 0 and #a.msg <= 240, bg .. " " .. a.play .. " message " .. #a.msg .. ": " .. a.msg); ok(a.why, "why")
+      ok(a.why and #a.why <= 170, bg .. " " .. a.play .. " why " .. #a.why .. ": " .. a.why)
+      if i % 4 ~= 2 then clear(a.msg, bg .. " " .. a.play) else ok(#ns.macro(a.msg) <= 255, "one click: " .. a.msg) end   -- i % 4 == 2: teams with names
       local has for _, p in ipairs(P[bg]) do has = has or p.id == a.play end; ok(has, "no button for " .. a.play)
     end
   end
@@ -142,7 +221,7 @@ eq(w { us = 0, them = 2, ours = "home", theirs = "home" }.play, "def", "0-2 defe
 -- ------------------------------------------------------------ in the "game"
 local function raid(k)
   sim.units = {}
-  for i = 1, k do sim.units[i] = { first = "Name" .. string.char(64 + i), last = "Sur" .. i, class = CL[(i - 1) % 9 + 1], role = i % 4 == 1 and "HEALER" or "DAMAGER", friend = true, level = 60 } end
+  for i = 1, k do sim.units[i] = { first = "Name" .. string.char(64 + i), last = "Sur" .. i, class = CL[(i - 1) % 9 + 1], role = i % 4 == 1 and "HEALER" or "DAMAGER", group = math.ceil(i / 5), friend = true, level = 60 } end
 end
 local function noErrors(what) ok(not ns.db.errors, what .. ": " .. tostring(ns.db.errors and ns.db.errors[1])); ns.db.errors = nil; ok(not ns.db.blocked, what .. " blocked") end
 sim.fire("ADDON_LOADED", "BGCoach"); sim.fire("PLAYER_LOGIN"); noErrors("login")
@@ -154,11 +233,11 @@ sim.widgets[7467] = { leftBarValue = 0, rightBarValue = 0, leftBarMax = 2000 }; 
 sim.poi = { [1] = 16, [2] = 21, [3] = 26, [4] = 31, [5] = 36 }
 sim.fire("PLAYER_ENTERING_WORLD"); sim.fire("START_TIMER", 0, 40, 60); sim.advance(1); noErrors("enter AB")
 ok(BGCoachPanel.shown, "shown in AB")
-ok(BGCoachSend.attr.macrotext:find("^/i PLAN: hold ST, LM and BS"), "the plan goes first: " .. BGCoachSend.attr.macrotext)
+ok(BGCoachSend.attr.macrotext:find("^/i PLAN: We hold Stables, Lumber Mill and Blacksmith"), "the plan goes first: " .. BGCoachSend.attr.macrotext)
 sim.click(BGCoachSend)
-ok(BGCoachSend.attr.macrotext:find("^/i TEAM 1 > LM: "), "then the teams in chat: " .. BGCoachSend.attr.macrotext)
+ok(BGCoachSend.attr.macrotext:find("^/i GROUP 1[^\n]+%.\n/i GROUP [^\n]+%."), "then the teams in chat: " .. BGCoachSend.attr.macrotext)
 for _ = 1, 5 do if BGCoachSend.attr.macrotext:find("^/i ") then sim.click(BGCoachSend) end end
-ok(BGCoachSend.attr.macrotext:find("^/w Name%u Sur%d+ Guard: "), "then the details, the guard first: " .. BGCoachSend.attr.macrotext)
+ok(BGCoachSend.attr.macrotext:find("^/w Name%u Sur%d+ You are in GROUP %d%. Your job: guard Stables%."), "then the details, the guard first: " .. BGCoachSend.attr.macrotext)
 local clicks = 0
 while BGCoachSend.attr.macrotext ~= "" and clicks < 30 do sim.click(BGCoachSend); clicks = clicks + 1 end
 local told = {} for _, l in ipairs(sim.sent) do local who = l:match("^/w (%S+ %S+) ") if who then ok(not told[who], who .. " told twice"); told[who] = true end end
@@ -172,10 +251,10 @@ sim.match, sim.elapsed = 3, 300
 sim.widgets[7467] = { leftBarValue = 500, rightBarValue = 420, leftBarMax = 2000 }; sim.widgets[1645] = { leftIcons = icons(3, 5), rightIcons = icons(2, 5) }
 sim.poi = { [1] = 20, [2] = 23, [3] = 28, [4] = 35, [5] = 38 }
 sim.advance(8); eq(Pn.top.play, "hold", "3:2 ahead")
-ok(BGCoachSend.attr.macrotext:find("^/i We win with 3 bases"), BGCoachSend.attr.macrotext)
+ok(BGCoachSend.attr.macrotext:find("^/i We win with 3 bases in %d+:%d%d%. Everyone: stay at our bases%.\n/i "), BGCoachSend.attr.macrotext)
 sim.setCombat(true)
 sim.poi[3] = 29; sim.widgets[1645].leftIcons = icons(2, 5); sim.fire("AREA_POIS_UPDATED"); sim.advance(3)
-eq(Pn.top.play, "retake", "retake in combat"); ok(BGCoachPlay3.glow.shown, "RETAKE lights up"); ok(BGCoachPlay3.attr.macrotext:find("^/i RETAKE"), "its line is ready")
+eq(Pn.top.play, "retake", "retake in combat"); ok(BGCoachPlay3.glow.shown, "RETAKE lights up"); ok(BGCoachPlay3.attr.macrotext:find("^/i Everyone close by: recap our base!"), "its line is ready")
 sim.click(BGCoachPlay3); sim.advance(1); ok(not BGCoachPlay3.glow.shown, "quiet after it was sent")
 SlashCmdList.BGCOACH("calls"); SlashCmdList.BGCOACH("group"); SlashCmdList.BGCOACH("teams"); SlashCmdList.BGCOACH("teams")
 noErrors("combat")
@@ -184,16 +263,36 @@ eq(math.floor(St.read().bases.BS.left or 0), 55, "capture timer")
 
 -- a push names a team, and a late joiner is told his job
 sim.poi[3] = 30; sim.widgets[1645] = { leftIcons = icons(2, 5), rightIcons = icons(3, 5) }; sim.widgets[7467].rightBarValue = 900; sim.advance(8)
-eq(Pn.top.play, "push", "push when behind"); ok(BGCoachSend.attr.macrotext:find("TEAM %d %("), "names a team: " .. BGCoachSend.attr.macrotext)
+eq(Pn.top.play, "push", "push when behind"); ok(BGCoachSend.attr.macrotext:find("^/i GROUP %d: attack [%a ]+ together and take it%.\n/i Everyone else"), "names a team: " .. BGCoachSend.attr.macrotext)
 sim.click(BGCoachSend)
-table.remove(sim.units, 5); sim.units[15] = { first = "Late", last = "Comer", class = "MAGE", level = 60 }
+table.remove(sim.units, 5); sim.units[15] = { first = "Late", last = "Comer", class = "MAGE", level = 60, group = 1 }
 sim.fire("GROUP_ROSTER_UPDATE"); sim.advance(2)
-ok(BGCoachSend.attr.macrotext:find("^/w Late Comer You are TEAM"), "late joiner: " .. BGCoachSend.attr.macrotext)
+ok(BGCoachSend.attr.macrotext:find("^/w Late Comer You are in GROUP %d%. Your job: "), "late joiner: " .. BGCoachSend.attr.macrotext)
 sim.click(BGCoachSend); sim.advance(1); ok(not BGCoachSend.attr.macrotext:find("/w"), "only the new one")
 noErrors("live AB")
 
 -- raid groups
-sim.leader = true; T.rebuild(); T.sort()
+sim.leader = true
+do -- healers all in one group: put in place before the gates open, and no group is named before that is done
+  local function scene() sim.match, sim.moves = 2, 0; for i, u in ipairs(sim.units) do u.group = math.ceil(i / 5); u.role = i <= 4 and "HEALER" or "DAMAGER"; u.class = i <= 4 and "PRIEST" or u.class end; T.reset(); sim.advance(1) end
+  local set, swap = SetRaidSubgroup, SwapRaidSubgroup
+  scene(); ok(sim.moves > 0 and sim.moves <= 6, "arranged by itself: " .. sim.moves); ok(T.settled() and not T.sorting, "settled")
+  sim.click(BGCoachSend); ok(BGCoachSend.attr.macrotext:find("^/i GROUP 1"), "then the groups")
+  for _, l in ipairs(A.lines(T.teams, T.short)) do for k, u in ipairs(sim.units) do if l:find("GROUP %d, [^:]*" .. u.first .. "[ ,:]") then eq(tonumber(l:match("GROUP (%d)")), u.group, "the right group number") end end end
+  SetRaidSubgroup, SwapRaidSubgroup = function() sim.moves = sim.moves + 1 end, function() sim.moves = sim.moves + 1 end      -- the game ignores it
+  scene(); sim.click(BGCoachSend); eq(BGCoachSend.attr.macrotext, "", "waits while moving"); ok(BGCoachSend.tag.text_:find("^Moving"), BGCoachSend.tag.text_)
+  sim.advance(6); ok(T.stuck and T.settled(), "gave up, and uses the groups as they are"); ok(BGCoachSend.attr.macrotext:find("^/i GROUP 1"), "goes on"); eq(sim.moves, 1, "tried once")
+  SetRaidSubgroup, SwapRaidSubgroup = set, swap
+  ns.db.arrange = false; scene(); eq(sim.moves, 0, "can be turned off"); ok(T.settled(), "groups as they are"); T.sort(); ok(sim.moves > 0 and T.settled(), "the button still does it"); ns.db.arrange = true
+  sim.leader = false; scene(); eq(sim.moves, 0, "not without being leader")
+  local a, b = T.teams[1][1], T.teams[2][1]; T.toggle(); local x = a.players[1]; T.click({ player = x, task = a }, "LeftButton"); T.click({ player = b.players[1], task = b }, "LeftButton"); eq(a.players[1], x, "no swap across groups"); T.toggle()
+  sim.leader = true; scene(); a, b = T.teams[1][1], T.teams[2][1]; local y = b.players[1]; x = a.players[1]; T.toggle()
+  T.click({ player = x, task = a }, "LeftButton"); T.click({ player = y, task = b }, "LeftButton"); T.toggle(); sim.advance(2)
+  local function groupOf(p) for _, u in ipairs(sim.units) do if u.first .. " " .. u.last == p.name then return u.group end end end
+  eq(groupOf(x), T.teams[2].group, "the leader's swap moves them too"); eq(groupOf(y), T.teams[1].group, "both"); eq(T.teams[1][1].players[1].name, y.name, "and it stays that way")
+  sim.leader = true; sim.match = 3; noErrors("arrange"); T.reset(); sim.advance(1)
+end
+T.rebuild(); T.sort()
 local want, fine = A.raidGroups(T.teams), true
 for i, u in ipairs(sim.units) do if (u.group or math.ceil(i / 5)) ~= want[u.first .. " " .. u.last] then fine = false end end
 ok(fine, "raid sorted into teams in " .. tostring(sim.moves) .. " moves"); noErrors("sort")
@@ -223,7 +322,7 @@ sim.widgets[1892].state = 1; sim.advance(2); eq(St.read().ours, "dropped", "drop
 sim.widgets[1891].state = 2; sim.advance(6); eq(Pn.top.play, "cap", "bring it home")
 sim.widgets[1891] = { text = "1/3", state = 1 }; sim.advance(1); s = St.read(); ok(s.flagDown and s.theirs == "home", "captured, not dropped"); noErrors("WSG")
 ns.db.brief = "chat"; sim.match = 2; T.restart(); T.sent = nil; sim.advance(1); sim.click(BGCoachSend)
-ok(BGCoachSend.attr.macrotext:find("^/i TEAM 1 > "), "chat mode: " .. BGCoachSend.attr.macrotext); sim.click(BGCoachSend); noErrors("chat mode"); ns.db.brief = "both"
+ok(BGCoachSend.attr.macrotext:find("^/i GROUP 1: "), "chat mode: " .. BGCoachSend.attr.macrotext); sim.click(BGCoachSend); noErrors("chat mode"); ns.db.brief = "both"
 
 -- combat in the prep phase, and a match that ends in combat
 do
@@ -256,7 +355,7 @@ do
   sim.click(min); is(false, true, "minimized"); eq(ns.db.mini, true, "remembered")
   local k = 0
   while mini.attr.macrotext ~= "" and k < 20 do eq(mini.attr.macrotext, BGCoachSend.attr.macrotext, "same message"); ok(mini.lit, "asks for a click"); sim.click(mini); k = k + 1 end
-  eq(k, 4, "the small button sends the plan, the teams and the jobs"); eq(mini.title.text_, "All sent", "done")
+  eq(k, 6, "the small button sends the plan, the teams and the jobs"); eq(mini.title.text_, "All sent", "done")
   sim.match, sim.elapsed = 3, 300; sim.advance(8)
   eq(mini.title.text_, Pn.top.title, "names the advice"); ok(mini.attr.macrotext:find("%d:%d%d"), "with a clock: " .. mini.attr.macrotext)
   -- a fight: no clock, and honest about what it sends
@@ -282,6 +381,25 @@ do
   sim.zone = 529; sim.fire("PLAYER_ENTERING_WORLD"); is(false, true, "the next match starts small"); sim.click(exp); sim.click(close)
   sim.zone = 489; sim.fire("PLAYER_ENTERING_WORLD"); is(true, false, "closing was for one match"); sim.zone = nil; sim.fire("PLAYER_ENTERING_WORLD")
   raid(1); SlashCmdList.BGCOACH("test ab"); sim.click(close); is(false, false, "closing a preview"); ok(not ns.testing, "ends it"); noErrors("close")
+end
+
+-- a premade, or a party among strangers
+do
+  local function enter(mine, all)
+    sim.zone, sim.match = nil, 2; raid(mine); for i, u in ipairs(sim.units) do u.role = i % 5 == 1 and "HEALER" or "DAMAGER" end
+    sim.fire("GROUP_ROSTER_UPDATE"); sim.fire("PLAYER_ENTERING_WORLD")
+    local home = sim.units; raid(all); for i = 1, mine do sim.units[i] = home[i]; home[i].group = math.ceil(i / 5) end
+    sim.zone = 489; sim.fire("GROUP_ROSTER_UPDATE"); sim.fire("PLAYER_ENTERING_WORLD"); sim.advance(1)
+  end
+  enter(10, 10); ok(T.premade(), "ten of ten"); ok(Pn.frame.head.text_:find("premade"), "the window says so")
+  ok(BGCoachSend.attr.macrotext:find("^/i PLAN: win mid while our FC goes in%. %[BG Coach addon%]$"), "plan in jargon: " .. BGCoachSend.attr.macrotext)
+  eq(BGCoachPlay2.line, P.word(P.WSG[2].text, true), "play buttons too"); ok(BGCoachCall1.line:find("^EFC"), "and callouts")
+  sim.click(BGCoachSend); ok(BGCoachSend.attr.macrotext:find("GROUP %d: mid, stay grouped%."), "groups: " .. BGCoachSend.attr.macrotext)
+  sim.fire("PLAYER_ENTERING_WORLD"); sim.fire("GROUP_ROSTER_UPDATE"); ok(T.premade(), "still after a reload")
+  ns.db.wording = "strangers"; sim.advance(1); ok(not Pn.premade and BGCoachPlay2.line == P.WSG[2].text, "by hand: strangers"); ns.db.wording = "auto"
+  enter(7, 10); ok(T.premade(), "seven of ten"); enter(5, 10); ok(not T.premade(), "a party of five is not a premade"); eq((T.mates()), 5, "five friends")
+  enter(1, 10); ok(not T.premade(), "alone"); noErrors("premade")
+  sim.zone = nil; raid(1); sim.fire("PLAYER_ENTERING_WORLD"); eq(next(ns.db.home), nil, "forgotten when alone")
 end
 
 -- several copies in one team
@@ -366,7 +484,7 @@ do
   local O = ns.Options
   eq(sim.category, "BG Coach", "in the game's options")
   SlashCmdList.BGCOACH("config"); local f = BGCoachOptions; ok(f.shown, "config opens")
-  for i, k in ipairs { "autoOpen", "calls", "sound", "note", "locked", "mini" } do
+  for i, k in ipairs { "autoOpen", "calls", "sound", "note", "locked", "mini", "arrange" } do
     local c, was = f.checks[i], ns.db[k]
     eq(c.checked, was, k .. " shows the setting"); c.checked = not was; c.scripts.OnClick(c); eq(ns.db[k], not was, k .. " changes"); c.checked = was; c.scripts.OnClick(c)
   end
@@ -443,6 +561,8 @@ for _, bg in ipairs { "AB", "WSG", "DI" } do ns.db.group.bg = bg; G.copy(); ok(B
 if os.getenv("SHOTS") then dofile(os.getenv("SHOTS"))(BGCoachGroup, "group") end
 noErrors("layout")
 
+for i, x in ipairs(P.JARGON) do ok(used[i], "jargon never used: " .. x[1]) end
+if os.getenv("JARGON") then local l = {} for a, b in pairs(shown) do l[#l + 1] = (b:gsub("\n", " / "):gsub("%d+:%d%d", "T"):gsub("NameX%u", "N")) end table.sort(l); local last for _, x in ipairs(l) do if x ~= last then out("J ", x, "\n") end last = x end end
 local unused = {} for bg, list in pairs({ AB = P.AB, DI = P.DI, WSG = P.WSG }) do for _, p in ipairs(list) do if not plays[bg .. p.id] then unused[#unused + 1] = bg .. ":" .. p.id end end end
 out("plays the advisor never picked in 20000 random situations: ", #unused == 0 and "none" or table.concat(unused, ", "), "\n")
 out(string.format("%d checks, %d failed\n", n, bad)); os.exit(bad == 0 and 0 or 1)

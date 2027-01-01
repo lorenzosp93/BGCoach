@@ -9,7 +9,7 @@ T.PICTURE = "Interface\\Icons\\INV_Misc_GroupLooking"
 local NEXT = { HEALER = "TANK", TANK = "DAMAGER", DAMAGER = "HEALER" }
 
 function T.reset()
-  T.teams, T.short, T.sent, T.key, T.picked = nil, nil, nil, nil, nil
+  T.teams, T.short, T.sent, T.key, T.picked, T.sorting, T.stuck, T.phase = nil, nil, nil, nil, nil, nil, nil, nil
   T.restart()
   T.rev = T.rev + 1
   if T.frame and T.frame:IsShown() then T.draw() end
@@ -54,14 +54,41 @@ function T.fakeRoster()
     { "Lumen", "PALADIN", "HEALER" }, { "Hexa", "WARLOCK" }, { "Ragan", "SHAMAN", "HEALER" }, { "Pike", "WARRIOR" }, { "Olin", "DRUID", "HEALER" }, { "Fenn", "ROGUE" },
     { "Quill", "HUNTER" }, { "Sable", "MAGE" }, { "Dorn", "PALADIN" } }
   local out = {}
-  for i = 1, ns.testing and R[ns.testing.bg].size or 15 do out[i] = { name = all[i][1], class = all[i][2], role = ns.db.roles[all[i][1]] or all[i][3] } end
+  for i = 1, ns.testing and R[ns.testing.bg].size or 15 do out[i] = { name = all[i][1], class = all[i][2], role = ns.db.roles[all[i][1]] or all[i][3], group = math.ceil(i / 5) } end
   return out
 end
+
+-- ---------------------------------------------------------------- premade or strangers
+-- Remember who is in the group outside a battleground. Kept in the settings, so that a /reload in the match is no problem.
+function T.remember()
+  local _, kind = ns.try(GetInstanceInfo)
+  if ns.bg or ns.testing or kind == "pvp" or ns.try(IsInGroup, LE_PARTY_CATEGORY_INSTANCE or 2) then return end
+  local home = {}
+  if IsInGroup() then for _, p in ipairs(T.roster()) do home[p.name] = true end end
+  ns.db.home = home
+end
+-- how many of the people here came with you, you included; 1 when you came alone
+function T.mates()
+  local k, all = 0, T.roster()
+  for _, p in ipairs(all) do if p.me or ns.db.home[p.name] then k = k + 1 end end
+  return k, #all
+end
+-- A premade: the group you queued with is most of the team. A party of five among strangers is not.
+function T.premade()
+  if ns.db.wording ~= "auto" then return ns.db.wording == "premade" end
+  if not ns.bg then return false end
+  local brought = 0
+  for _ in pairs(ns.db.home) do brought = brought + 1 end
+  local k, all = T.mates()
+  return brought >= 0.6 * R[ns.bg].size and k >= 0.6 * all
+end
+ns.on("PLAYER_ENTERING_WORLD", function() ns.run(T.remember) end)
+ns.on("GROUP_ROSTER_UPDATE", function() ns.run(T.remember) end)
 
 -- The plan as it goes to chat. The name behind it tells other people where it comes from, and tells other BG Coach users
 -- that somebody already coaches. Once per match, and no link: /bgc note turns it off.
 T.NOTE = " [BG Coach addon]"
-function T.planLine(plan) return A.summary(plan, ns.faction()) .. (ns.db.note and T.NOTE or "") end
+function T.planLine(plan) return ns.Plays.word(A.summary(plan, ns.faction()), T.premade()) .. (ns.db.note and T.NOTE or "") end
 
 -- the name in the colour of the class
 function T.colored(p)
@@ -77,21 +104,32 @@ end
 function T.rebuild()
   local players = T.roster()
   T.short = A.shortNames(players)
-  T.teams = #players >= 3 and A.build(T.plan(), players, ns.faction()) or nil
-  T.sent, T.picked = nil, nil
+  T.teams = nil
+  if #players >= 3 then
+    -- the raid groups are the teams; the leader may improve them. Without usable groups: teams with names.
+    local move = T.mayMove()
+    T.teams = A.parties(T.plan(), players, ns.faction(), move)
+    if not T.teams then
+      T.teams = A.build(T.plan(), players, ns.faction())
+      if move and A.raidGroups(T.teams) then for t, team in ipairs(T.teams) do team.group = t end end
+    end
+  end
+  T.sent, T.picked, T.edited = nil, nil, nil
   T.rev = T.rev + 1
   if T.frame and T.frame:IsShown() then T.draw() end
 end
 
 -- keep up with people joining and leaving: free to reshuffle until the teams were sent, careful after that
-function T.follow()
+function T.follow(phase)
+  if phase ~= T.phase then T.phase = phase; if not T.sent then T.key = nil end end
+  if T.sorting then return end
   local players = T.roster()
   local key = {}
-  for i, p in ipairs(players) do key[i] = p.name .. (p.role or "") end
+  for i, p in ipairs(players) do key[i] = p.name .. (p.role or "") .. (p.group or "") end
   table.sort(key); key = table.concat(key, ";")
   if key == T.key then return end
   T.key = key
-  if not T.sent or not T.teams then T.rebuild() return end
+  if not T.teams or not (T.sent or T.edited) then T.rebuild() return end
   T.short = A.shortNames(players)
   if A.reconcile(T.teams, players) then T.rev = T.rev + 1 end
   if T.frame and T.frame:IsShown() then T.draw() end
@@ -100,18 +138,21 @@ end
 -- What still has to be said, one click at a time: { does = "send the teams", show = text, macro = ..., done = function,
 -- left = clicks to go }. First the plan. Then the teams in chat, so that everybody knows who goes where. Then a whisper with
 -- the details for the few jobs that decide matches, and the whole story for who joined later. db.brief leaves parts out.
-local function whisper(w, line)
-  if ns.testing then return "/bgcecho (to " .. w.name .. ") " .. line end
-  return "/w " .. w.name .. " " .. line
+local function whisper(name, line)
+  if ns.testing then return "/bgcecho (to " .. name .. ") " .. line end
+  return "/w " .. name .. " " .. line
 end
+local function room(name) return ns.MAX - #whisper(name, "") end
 local function key(t, task) return t .. ":" .. task.text end
 function T.outbox()
   local out, mode = {}, ns.db.brief
   if not T.teams or mode == "off" then return out end
   if mode ~= "whisper" and not T.posted then
-    local lines = A.pack(A.lines(T.teams, T.short), ns.MAX)
+    local lines = A.lines(T.teams, T.short)
+    for i, l in ipairs(lines) do lines[i] = ns.Plays.word(l, T.premade()) end
+    lines = A.pack(lines, #ns.slash(), ns.MAX)
     for i = T.step, #lines do
-      out[#out + 1] = { does = "send the teams", icon = T.PICTURE, show = lines[i], macro = ns.slash() .. lines[i], done = function()
+      out[#out + 1] = { does = "send the teams", icon = T.PICTURE, show = table.concat(lines[i], "\n"), macro = ns.macro(table.concat(lines[i], "\n")), done = function()
         T.step = i + 1; T.sent = true
         if i < #lines then return end
         T.posted = {}
@@ -120,14 +161,14 @@ function T.outbox()
     end
   end
   if mode == "chat" then return out end
-  for _, w in ipairs(A.whispers(T.teams, T.short, 190)) do
+  for _, w in ipairs(A.whispers(T.teams, T.short, room)) do
+    -- who read their job in chat only gets a whisper when there is more to say about it
     local knows = mode == "both" and not T.posted or T.posted and T.posted[w.name] == w.key
-    local line = w.line
-    if knows then line = w.detail end
-    if line and T.told[w.name] ~= w.key then
-      local m, into = whisper(w, line), nil
+    local line = ns.Plays.word(w.line, T.premade())
+    if not w.me and (w.big or not knows) and T.told[w.name] ~= w.key then
+      local m, into = whisper(w.name, line), nil
       local text = "|cffff9ad5To " .. (T.short[w.name] or w.name) .. ":|r " .. line
-      for _, e in ipairs(out) do if not into and e.who and #e.macro + 1 + #m <= 255 then into = e end end
+      for _, e in ipairs(out) do if not into and e.who and #e.macro + 1 + #m <= ns.MAX then into = e end end
       if into then
         into.macro, into.show = into.macro .. "\n" .. m, into.show .. "\n" .. text
         table.insert(into.who, w)
@@ -140,24 +181,23 @@ function T.outbox()
   end
   return out
 end
--- the player's own job and how to do it: nobody whispers that to the coach
+-- your own job: nobody whispers that to the coach
 function T.myJob()
-  for t, team in ipairs(T.teams or {}) do for _, task in ipairs(team) do for _, p in ipairs(task.players) do
-    if p.me then return "You: TEAM " .. t .. ", " .. task.text .. ".", A.detail(team, task, p, T.short) end
-  end end end
+  for _, w in ipairs(T.teams and A.whispers(T.teams, T.short, room) or {}) do if w.me then return ns.Plays.word(w.line, T.premade()) end end
 end
 function T.next(plan, live)
   local list = {}
+  local wait = not live and T.arrange()
   if not live and not T.planSent then
     local line = T.planLine(plan)
-    list[1] = { does = "send the plan", show = line, macro = ns.slash() .. line, done = function() T.planSent = true; ns.Peers.send("P|" .. bg() .. "|" .. ns.db.plan[bg()]) end }
+    list[1] = { does = "send the plan", show = line, macro = ns.macro(line), done = function() T.planSent = true; ns.Peers.send("P|" .. bg() .. "|" .. ns.db.plan[bg()]) end }
   end
   -- during the match only finish what was started, and speak up for people who joined after that
-  if not live or T.sent then
+  if not wait and (not live or T.sent) then
     for _, e in ipairs(T.outbox()) do list[#list + 1] = e end
   end
   if list[1] then list[1].left = #list end
-  return list[1]
+  return list[1], wait
 end
 T.BRIEF = { { "both", "Chat, then whispers" }, { "chat", "Only chat" }, { "whisper", "Only whispers" }, { "off", "Only the plan" } }
 function T.setBrief(v)
@@ -174,7 +214,7 @@ function T.move(target)
   local t = A.strike(T.teams, function(k) local b = s.bases[k]; return b and b.owner == "us" and not b.attacker end, target)
   for _, task in ipairs(t and T.teams[t] or {}) do
     if task.trait ~= "guard" then
-      task.base = target; task.text = R[s.bg].label[target]
+      task.base, task.place = target, R[s.bg].full[target]; task.text = "attack " .. task.place .. " together and take it"
       task.tip, task.healTip = nil, nil
       for _, p in ipairs(task.players) do T.told[p.name] = key(t, task) end -- the chat line told them
     end
@@ -182,12 +222,42 @@ function T.move(target)
   if T.frame and T.frame:IsShown() then T.draw() end
 end
 
--- ---------------------------------------------------------------- sort the raid groups to match: leader or assistant only
-function T.canSort() return IsInRaid() and not InCombatLockdown() and (ns.try(UnitIsGroupLeader, "player") or ns.try(UnitIsGroupAssistant, "player")) and true or false end
+-- ---------------------------------------------------------------- the raid groups are the teams: leader or assistant only
+local function leads() return IsInRaid() and (ns.try(UnitIsGroupLeader, "player") or ns.try(UnitIsGroupAssistant, "player")) and true or false end
+function T.canSort() return leads() and not InCombatLockdown() end
+-- may the teams differ from the raid groups as they are now? Not once the match runs: then people know their group.
+function T.mayMove()
+  return (ns.db.arrange or T.byHand) and not T.stuck and not (ns.bg and T.phase ~= "prep") and leads() and ns.Peers.leading()
+end
+-- is everybody in the raid group of their team?
+function T.settled()
+  local want = T.teams and T.teams[1] and T.teams[1].group and A.raidGroups(T.teams)
+  if not want then return true end
+  for _, p in ipairs(T.roster()) do if want[p.name] and p.group and want[p.name] ~= p.group then return false end end
+  return true
+end
+-- Before the gates open: put people in place by itself. True while that is going on, so that no "GROUP 2" goes out
+-- before it is right. If the game does not do it, take the groups as they are.
+function T.arrange()
+  if T.sorting and GetTime() - (T.sortAt or 0) > 4 then T.giveUp() end
+  if T.sorting then return true end
+  if T.sent or not ns.bg or T.settled() then return false end
+  if not T.mayMove() then T.rebuild() return false end
+  if not T.canSort() then return true end                     -- in combat: wait
+  T.sorting = 1
+  T.sortStep()
+  return T.sorting ~= nil
+end
+function T.giveUp()
+  T.sorting, T.stuck, T.byHand = nil, true, nil
+  ns.print("the raid groups could not be changed, so the teams follow the groups as they are")
+  if not T.sent then T.rebuild() end
+end
 -- one change at a time; the next follows when the game confirms it
 function T.sortStep()
   if not T.sorting then return end
-  if not T.canSort() or not T.teams or T.sorting > 40 then T.sorting = nil return end
+  if not T.canSort() or not T.teams then T.sorting = nil return end
+  if T.sorting > 40 then T.giveUp() return end
   local want = A.raidGroups(T.teams)
   if not want then T.sorting = nil; ns.print("these teams don't fit groups of five") return end
   local size, list = {}, T.roster()
@@ -195,20 +265,23 @@ function T.sortStep()
   for _, p in ipairs(list) do
     local g = want[p.name]
     if g and p.group and p.group ~= g then
-      T.sorting = T.sorting + 1
+      T.sorting, T.sortAt = T.sorting + 1, GetTime()
       if (size[g] or 0) < 5 then SetRaidSubgroup(p.index, g) return end
       for _, q in ipairs(list) do
         if q.group == g and want[q.name] ~= g then SwapRaidSubgroup(p.index, q.index) return end
       end
     end
   end
-  T.sorting = nil
-  ns.print("raid groups now match the teams")
+  T.sorting, T.byHand = nil, nil
+  ns.print("the raid groups now match the teams")
 end
+-- the button: also outside a battleground, and when doing it by itself is off
 function T.sort()
   if not T.canSort() then ns.print("you need to be raid leader or assistant, out of combat") return end
   if not ns.Peers.leading() then ns.print("someone else is coaching; two copies sorting would undo each other") return end
-  T.sorting = 1
+  T.stuck, T.byHand = nil, true
+  if not T.sent and not T.edited then T.rebuild() end
+  T.sorting, T.sortAt = 1, GetTime()
   T.sortStep()
 end
 ns.on("GROUP_ROSTER_UPDATE", function()
@@ -244,12 +317,16 @@ function T.click(b, button)
   else
     local task, q = T.picked[1], T.picked[2]
     T.picked = nil
-    if q.name ~= p.name then
+    local across = A.label(T.teams, task.team) ~= A.label(T.teams, b.task.team) and T.teams[task.team].group
+    if across and not (T.canSort() and ns.Peers.leading()) then
+      ns.print("these two are in different raid groups; only the raid leader can swap them")
+    elseif q.name ~= p.name then
       local i, k
       for n, x in ipairs(task.players) do if x.name == q.name then i = n end end
       for n, x in ipairs(b.task.players) do if x.name == p.name then k = n end end
       if i and k then task.players[i], b.task.players[k] = p, q
-        T.rev = T.rev + 1
+        T.rev, T.edited = T.rev + 1, true
+        if across then T.sort() end
         -- teams already in chat stay there and the two get a whisper; otherwise start the team lines again
         if ns.db.brief == "chat" or not T.posted then T.step, T.posted = 1, nil end
       end
@@ -271,7 +348,7 @@ function T.draw()
   for t, team in ipairs(T.teams or {}) do
     for _, task in ipairs(team) do
       n = n + 1
-      heading(f, n, "Team " .. t .. ": |cffffffff" .. task.text .. "|r")
+      heading(f, n, (team.group and "Group " .. team.group or "Team " .. t) .. ": |cffffffff" .. task.text .. "|r")
       for _, p in ipairs(task.players) do
         n = n + 1
         local b = line(f, n)
@@ -304,9 +381,9 @@ function T.toggle()
     f.brief = UI.dropdown(f, 150, function() return T.BRIEF end, function() return ns.db.brief end, T.setBrief); f.brief:SetPoint("BOTTOMLEFT", 176, 33)
     local m = UI.text(f, "GameFontNormal"); m:SetPoint("TOPRIGHT", f.brief, "TOPLEFT", -6, -6); m:SetText("Tell the team:")
     local a = UI.button(f, "Make again", 110, function() T.rebuild(); ns.Panel.restart() end); a:SetPoint("BOTTOMLEFT", 8, 8)
-    local c = UI.button(f, "Sort raid", 110, function() ns.run(T.sort) end); c:SetPoint("BOTTOMRIGHT", -12, 8)
+    local c = UI.button(f, "Arrange raid", 110, function() ns.run(T.sort) end); c:SetPoint("BOTTOMRIGHT", -12, 8)
     UI.tip(a, function() return "Make again", "Deals the teams out again with the current players, roles and plan." end)
-    UI.tip(c, function() return "Sort raid groups", "Puts team 1 in raid group 1, team 2 in group 2 and so on. Leader or assistant only." end)
+    UI.tip(c, function() return "Arrange the raid groups", "Moves players so that every team is one raid group. Parties stay together where possible. In a battleground this happens by itself before the gates open, unless you turned it off. Leader or assistant only." end)
   end
   if f:IsShown() then f:Hide() return end
   f.place()

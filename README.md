@@ -4,9 +4,12 @@ Battleground strategy for World of Warcraft: Forever (1.60.x): Arathi Basin, War
 the match, says what to do next, and puts the line for your team on a button. It also makes the teams, whispers key players
 how to do their job, and helps you find a balanced group before the queue.
 
-**Status: 0.3.0, tested in a simulator only. It has not run in the game yet.**
+**Status: 0.4.0. 0.3.0 was used in the first real battlegrounds; the changes since then are only tested in a simulator.**
 
 ## Install
+
+Download `BGCoach-<version>.zip` from the [latest release](https://github.com/lorenzosp93/BGCoach/releases/latest) and unzip it. The zip contains
+the `BGCoach` folder that the steps below use.
 
 Copy the folder `BGCoach` (the one with `BGCoach.toc`) to `World of Warcraft/_forever_/Interface/AddOns/` and restart the
 game. `/bgc test ab`, `/bgc test di` or `/bgc test wsg` shows the window with made-up matches. In a preview nobody else
@@ -23,9 +26,10 @@ twelve play buttons have fixed lines, and the right one lights up. Bind them und
 
 ## In a match
 
-1. Before the gates open: click the message box until it says "All sent". The plan and the teams go to chat, so everybody knows who
-   goes where. Then the jobs that decide matches (carrier and healer, guards, defenders, the sneak team) get a whisper on how to do
-   them. That is 3 to 8 clicks, depending on the plan. Somebody who joins later gets a whisper with their team and job.
+1. Before the gates open: click the message box until it says "All sent". The plan goes to chat, then one line per raid group:
+   `GROUP 1: take Lumber Mill and defend it.` Then the jobs that decide matches (carrier and healer, guards, defenders, the sneak
+   team) get a whisper that explains the whole job. That is 5 to 9 clicks, depending on the plan. Somebody who joins later gets a
+   whisper with their group and job.
 2. During the match: the window shows the advice, why, and what comes next. A click on the message box sends it.
 3. Callouts (INC 1-2, 3-4, 5+, SAFE, OPEN per base; where the enemy carrier is) are at the bottom.
 
@@ -35,8 +39,22 @@ click sends, and shows the new advice under it. Open the window then, which also
 a match switches between the two and brings back a closed window. There is a key binding for it, which works in combat too.
 
 The dropdown changes the plan. `Teams` shows who does what: right click a player to change the role, click two players to
-swap them. `Tell the team` chooses between teams in chat and then whispers, only chat, only whispers, or only the plan. `Sort raid` puts team 1 in raid
-group 1 and so on (leader or assistant).
+swap them (across raid groups only if you lead the raid). `Tell the team` chooses between teams in chat and then whispers, only chat, only whispers, or only the plan.
+
+### Raid groups are the teams
+
+Everybody can see their raid group number, so the orders use it instead of names. Parties stay together:
+- **You don't lead the raid:** the groups stay as they are. The addon picks the job that fits each group best.
+- **You lead the raid** (or are assistant) and coach: before the gates open it swaps players between groups, but only where it
+  clearly helps, such as a group without a healer. You can turn that off in the settings. `Arrange raid` in the Teams window does
+  it on demand, also before you queue. If the game refuses, the groups are used as they are.
+- With more raid groups than the plan has teams, it falls back to teams with names in chat.
+
+### Premade or strangers
+
+The addon remembers who was in your group before you entered. If you brought at least 60% of a full team, and they are at least 60% of
+the players there, it is a premade and the window says so. The messages stay the same, but in jargon: `LM`, `FC`, `peel`, `recap`.
+The list is at the end of `Plays.lua`. `Wording` in the settings overrides the choice.
 
 ## More than one person with BG Coach
 
@@ -45,8 +63,8 @@ took the job, else the group leader, else the first name in the alphabet. That h
 
 Inside a battleground the game restricts hidden addon messages, so copies that first meet there cannot find each other.
 If somebody already posted a plan (it ends with `[BG Coach addon]`), click **You coach**. Your copy then stops asking you
-to send. Click again to take over. Callouts are for everyone. The same raid and the same plan give the same teams on every
-copy, unless somebody changed a role by hand.
+to send. Click again to take over. Callouts are for everyone. The same raid groups and the same plan give the same
+teams on every copy, unless somebody changed a role by hand or the leader rearranged the raid.
 
 ## Finding a group
 
@@ -81,7 +99,8 @@ fill in the Group Finder, so `Copy text` gives you a line to paste as the commen
 
 The scoring comes from Capping and ForeverBG, the general play from Warcraft Wiki and older strategy guides. The choice
 between situations is our own reasoning from those numbers, not something proven by match results. All lines are in
-`Plays.lua` and `Strategy.lua`; change them there.
+`Plays.lua` and `Strategy.lua`; change them there. The top of `Plays.lua` says how to write one, and the tests refuse slang, long
+lines and more than three lines at once.
 
 ## Not verified in the game
 
@@ -89,7 +108,9 @@ between situations is our own reasoning from those numbers, not something proven
 - whether `/w First Last` works for every name, and how fast you may whisper
 - minimizing and opening the window in combat: written against the rules in Blizzard's own code for Forever, not tried
 - how the windows look: they use the game's own templates and were only drawn outside the game, with its real textures
-- whether `Sort raid` may go on after the first move
+- whether the raid leader may move players in a battleground, and go on after the first move
+- whether a premade keeps its raid groups when it enters a battleground
+- whether names in the group before and inside a battleground are written the same, which premade detection needs
 - the icon of a neutral Ruins base on Darkspear (a guess; the other icons come from working addons)
 - whether hidden messages work in the minutes before the gates open (if they do, copies agree there too)
 

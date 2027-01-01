@@ -10,6 +10,7 @@ local Pn = { plays = {}, calls = {} }
 ns.Panel = Pn
 local UI = ns.UI
 local NPLAY, NCALL, W = 12, 25, 344
+local TOP = 270                 -- where the play buttons start
 local ICON, CALLW = 38, 52      -- size of a play button, width of the names in front of the callouts
 
 BINDING_HEADER_BGCOACH = "BG Coach"
@@ -44,7 +45,7 @@ function Pn.build()
   f.title = UI.text(box, "GameFontNormalLarge", IN - 8, 1); f.title:SetPoint("TOPLEFT", 8, -8)
   f.why = UI.text(box, "GameFontHighlightSmall", IN - 8); f.why:SetPoint("TOPLEFT", 8, -28); f.why:SetHeight(48); f.why:SetJustifyV("TOP")
 
-  local b = UI.message(f, "BGCoachSend", W - 16, 82)
+  local b = UI.message(f, "BGCoachSend", W - 16, 106)
   Pn.send = b
   b:SetPoint("TOPLEFT", 8, -157)
   b:HookScript("PostClick", function() ns.run(Pn.sent) end)
@@ -53,7 +54,7 @@ function Pn.build()
   for i = 1, NPLAY do
     local p = UI.action(f, "BGCoachPlay" .. i, ICON)
     Pn.plays[i] = p
-    p:SetPoint("TOPLEFT", 8 + ((i - 1) % 6) * cell + (cell - ICON) / 2, -246 - math.floor((i - 1) / 6) * (ICON + 17))
+    p:SetPoint("TOPLEFT", 8 + ((i - 1) % 6) * cell + (cell - ICON) / 2, -TOP - math.floor((i - 1) / 6) * (ICON + 17))
     UI.tip(p, function() return p.play and p.play.label, p.line end)
     p:HookScript("PostClick", function() ns.run(Pn.played, p) end)
   end
@@ -154,7 +155,7 @@ function Pn.layout()
   end
   f.TitleContainer.TitleText:SetText(R[bg].name)
   f.plan.sync()
-  local y = 246 + 2 * (ICON + 17) + 2
+  local y = TOP + 2 * (ICON + 17) + 2
   local i, calls = 0, ns.db.calls and ns.Plays.calls[bg] or {}
   for r, row in ipairs(calls) do
     local head = f.rows[r]
@@ -165,7 +166,7 @@ function Pn.layout()
       i = i + 1
       local b = Pn.calls[i]
       b:ClearAllPoints(); b:SetPoint("TOPLEFT", UI.PAD - 2 + x + (c - 1) * w, -y); b:SetSize(w - 1, 21)
-      b:SetText(call.label); UI.setLine(b, call.text); b:Show()
+      b:SetText(call.label); UI.setLine(b, ns.Plays.word(call.text, ns.Teams.premade())); b:Show()
     end
     y = y + 22
   end
@@ -198,7 +199,7 @@ function Pn.restart()
 end
 function Pn.playLine(play)
   if play.id == "open" then local p = Pn.plan(); return p and ns.Teams.planLine(p) end
-  return play.text
+  return ns.Plays.word(play.text, ns.Teams.premade())
 end
 
 -- ---------------------------------------------------------------- every half second
@@ -216,10 +217,12 @@ function Pn.update()
   if not s then return end
   local T = ns.Teams
   T.follow(s.phase)
+  s.premade = T.premade()
+  if s.premade ~= Pn.premade then Pn.premade = s.premade; Pn.refresh() return end    -- other lines on the play buttons
   s.plan, s.teams, s.short = Pn.plan(), T.sent and T.teams or nil, T.short
   Pn.state = s
   local f, now, combat = Pn.frame, GetTime(), InCombatLockdown()
-  f.head:SetText(score(s))
+  f.head:SetText(score(s) .. (s.premade and UI.GREY .. "   premade|r" or ""))
 
   local coach = ns.Peers.coach()
   local lead = coach == "me"
@@ -233,14 +236,14 @@ function Pn.update()
     return
   end
   if s.phase == "prep" then
-    local e = T.next(s.plan)
+    local e, wait = T.next(s.plan)
     f.title:SetText("PLAN: " .. s.plan.name)
-    local mine, how = T.myJob()
-    f.why:SetText((mine and "|cff40ff40" .. mine .. "|r  " or "") .. (how or s.plan.why))
+    f.why:SetText(T.myJob() or s.plan.why)
     local when = s.startsIn and "gates open in " .. R.mmss(s.startsIn)
     if e then
       local go = string.format("%d to go", e.left)
       Pn.entry(e, "Click to " .. e.does .. ". " .. go .. (when and "   " .. when or ""), go .. (when and ", " .. when or ""), T.planSent or not s.startsIn or s.startsIn <= 60)
+    elseif wait then Pn.face { tag = "Moving players to their groups...", title = "Arranging groups", short = "One moment" }
     else Pn.face { tag = "All sent" .. (when and "   " .. when or ""), title = "All sent", short = when or "" } end
     Pn.light(nil)
     return
@@ -355,7 +358,7 @@ ns.on("PLAYER_REGEN_DISABLED", function()
   if not Pn.bg then return end
   Pn.update()
   local x = Pn.loaded
-  if x and x.advice and (x.line:find("%d:%d%d") or x.line:find("in %d+s")) then x.line = S.playText(Pn.bg, x.advice.play); Pn.face(x) end
+  if x and x.advice and (x.line:find("%d:%d%d") or x.line:find("in %d+s")) then x.line = ns.Plays.word(S.playText(Pn.bg, x.advice.play), Pn.premade); Pn.face(x) end
 end)
 ns.on("PLAYER_REGEN_ENABLED", function() if Pn.bg then Pn.update() end end)
 ns.on("UPDATE_UI_WIDGET", function() if Pn.bg and GetTime() - (Pn.last or 0) > 0.2 then Pn.last = GetTime(); Pn.update() end end)

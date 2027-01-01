@@ -9,7 +9,8 @@ R.AB = {
   name = "Arathi Basin", size = 15, total = 5, max = 2000,
   rate = { [0] = 0, 10 / 12, 10 / 9, 10 / 6, 10 / 3, 30 }, -- points per second by bases held
   keys = { "ST", "LM", "BS", "GM", "FARM" },
-  label = { ST = "ST", LM = "LM", BS = "BS", GM = "GM", FARM = "Farm" },
+  label = { ST = "ST", LM = "LM", BS = "BS", GM = "GM", FARM = "Farm" },                 -- in the window
+  full = { ST = "Stables", LM = "Lumber Mill", BS = "Blacksmith", GM = "Gold Mine", FARM = "Farm" },  -- for the team
   home = { Alliance = { "ST" }, Horde = { "FARM" } },
   -- what to take next: your own home first, then the triangle around it, their home last
   order = { Alliance = { "ST", "LM", "BS", "GM", "FARM" }, Horde = { "FARM", "LM", "BS", "GM", "ST" } },
@@ -21,6 +22,7 @@ R.DI = {
   respawn = 23,
   keys = { "COVE", "TOW", "CAMP", "RUIN" },
   label = { COVE = "Cove", TOW = "Tower", CAMP = "Camp", RUIN = "Ruins" },
+  full = { COVE = "Shipwreck Cove", TOW = "Abandoned Tower", CAMP = "Camp", RUIN = "Ruins" },
   home = { Alliance = { "COVE", "TOW" }, Horde = { "CAMP", "RUIN" } },
   -- the Tower-Ruins bridge is the shortest way across, so that is the first away target
   order = { Alliance = { "TOW", "COVE", "RUIN", "CAMP" }, Horde = { "RUIN", "CAMP", "TOW", "COVE" } },
