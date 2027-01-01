@@ -1,0 +1,40 @@
+<Bindings>
+  <Binding name="CLICK BGCoachSend:LeftButton" header="BGCOACH" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay1:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay2:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay3:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay4:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay5:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay6:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay7:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay8:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay9:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay10:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay11:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachPlay12:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall1:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall2:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall3:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall4:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall5:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall6:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall7:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall8:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall9:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall10:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall11:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall12:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall13:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall14:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall15:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall16:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall17:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall18:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall19:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall20:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall21:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall22:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall23:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall24:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK BGCoachCall25:LeftButton" category="ADDONS"/>
+</Bindings>

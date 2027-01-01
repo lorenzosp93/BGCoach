@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: BG Coach
+## Notes: Live strategy and callouts for Warsong Gulch, Arathi Basin and Darkspear Islands, plus a group builder. One click or key sends a line to your team.
+## Version: 0.1.0
+## SavedVariables: BGCoachDB
+## IconTexture: Interface\Icons\INV_BannerPVP_02
+## X-Category: Battlegrounds/PvP
+
+Core.lua
+Rules.lua
+Plays.lua
+Assign.lua
+Strategy.lua
+State.lua
+Panel.lua
+Teams.lua
+Peers.lua
+Group.lua
