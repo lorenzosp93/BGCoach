@@ -121,3 +121,7 @@ If something is off, type `/bgc dump` in the match, `/reload`, and keep `WTF/Acc
 `lua5.1 tests/run.lua` from this folder. `tests/wow.lua` stands in for the game: it refuses addon chat, changes to secure
 buttons in combat, reading hidden values, widget calls that do not exist, and macros over 255 characters. It also knows the
 size of the windows, so the tests find text that does not fit and buttons that cover each other.
+
+## Licence
+
+[MIT](LICENSE)
