@@ -10,6 +10,7 @@ local NEXT = { HEALER = "TANK", TANK = "DAMAGER", DAMAGER = "HEALER" }
 
 function T.reset()
   T.teams, T.short, T.sent, T.key, T.picked, T.sorting, T.stuck, T.phase = nil, nil, nil, nil, nil, nil, nil, nil
+  T.lost = {}
   T.restart()
   T.rev = T.rev + 1
   if T.frame and T.frame:IsShown() then T.draw() end
@@ -17,6 +18,7 @@ end
 
 -- forget what was sent, and start again with the plan
 -- told: [name] = the job they heard by whisper. posted: [name] = the job the chat heard, once all team lines are out.
+T.lost = {}                           -- [name] = true: a whisper did not reach them in this match
 function T.restart() T.planSent, T.told, T.posted, T.step = nil, {}, nil, 1 end
 T.restart()
 
@@ -30,6 +32,18 @@ local function fullName(unit)
 end
 T.fullName = fullName
 
+-- Role and where it comes from: your correction, the talents, the role set in the game. "Damage" in the game is no news:
+-- battlegrounds give it to everybody, healers too.
+function T.role(unit, name, class)
+  if ns.db.roles[name] then return ns.db.roles[name], "you" end
+  local set, heals = ns.try(UnitGroupRolesAssigned, unit), nil
+  if ns.Talents.TREES[class] then heals = ns.Talents.of(name) end
+  if heals then return "HEALER", "talents" end
+  if set == "TANK" then return set, "set" end
+  if heals == false then return "DAMAGER", "talents" end
+  if set == "HEALER" then return set, "set" end
+end
+local FROM = { you = "  set by you", set = "  role set" }
 -- everyone in the group who is online: { name, class, role, unit, group, level }
 function T.roster()
   if ns.testing and not IsInGroup() then return T.fakeRoster() end
@@ -39,11 +53,10 @@ function T.roster()
     local name = fullName(unit)
     local _, class = ns.try(UnitClass, unit)
     if not name or not class then return end
-    local role = ns.try(UnitGroupRolesAssigned, unit)
-    if role == "NONE" then role = nil end
+    local role, from = T.role(unit, name, class)
     local _, _, group = ns.try(index and GetRaidRosterInfo, index)
     local id = ns.try(UnitIsUnit, unit, "player")
-    out[#out + 1] = { name = name, class = class, role = ns.db.roles[name] or role, unit = unit, index = index, group = group, me = id, level = ns.try(UnitLevel, unit) }
+    out[#out + 1] = { name = name, class = class, role = role, from = from, unit = unit, index = index, group = group, me = id, level = ns.try(UnitLevel, unit) }
   end
   if IsInRaid() then for i = 1, GetNumGroupMembers() do add("raid" .. i, i) end
   else add("player"); for i = 1, 4 do add("party" .. i) end end
@@ -88,7 +101,12 @@ ns.on("GROUP_ROSTER_UPDATE", function() ns.run(T.remember) end)
 -- The plan as it goes to chat. The name behind it tells other people where it comes from, and tells other BG Coach users
 -- that somebody already coaches. Once per match, and no link: /bgc note turns it off.
 T.NOTE = " [BG Coach addon]"
-function T.planLine(plan) return ns.Plays.word(A.summary(plan, ns.faction()), T.premade()) .. (ns.db.note and T.NOTE or "") end
+-- the addon's own words, in jargon for a premade. What you wrote yourself stays as it is.
+local function word(line, plan) return plan.custom and line or ns.Plays.word(line, T.premade()) end
+function T.planLine(plan)
+  if plan.goal == "" then return "" end
+  return word(A.summary(plan, ns.faction()), plan) .. (ns.db.note and T.NOTE or "")
+end
 
 -- the name in the colour of the class
 function T.colored(p)
@@ -96,10 +114,7 @@ function T.colored(p)
   return c and c.colorStr and "|c" .. c.colorStr .. p.name .. "|r" or p.name
 end
 local function bg() return ns.bg or ns.testing and ns.testing.bg or ns.db.group.bg end
-function T.plan()
-  local list = ns.Plays.openers[bg()]
-  return list[ns.db.plan[bg()]] or list[1]
-end
+function T.plan() return ns.Plays.plan(bg()) end
 
 function T.rebuild()
   local players = T.roster()
@@ -142,14 +157,31 @@ local function whisper(name, line)
   if ns.testing then return "/bgcecho (to " .. name .. ") " .. line end
   return "/w " .. name .. " " .. line
 end
+-- Battlegrounds mix players of different rulesets, and a whisper does not cross that line: "No player named ... is currently
+-- playing". So whisper everybody, and who can't be reached hears their job in chat.
+ns.on("CHAT_MSG_SYSTEM", function(msg)
+  msg = ns.plain(msg)
+  if not ns.bg or type(msg) ~= "string" or not ERR_CHAT_PLAYER_NOT_FOUND_S then return end
+  for name in pairs(T.told) do
+    if msg:lower() == ERR_CHAT_PLAYER_NOT_FOUND_S:format(name):lower() then
+      T.lost[name], T.told[name] = true, nil
+      return
+    end
+  end
+end)
 local function room(name) return ns.MAX - #whisper(name, "") end
 local function key(t, task) return t .. ":" .. task.text end
 function T.outbox()
   local out, mode = {}, ns.db.brief
   if not T.teams or mode == "off" then return out end
+  local all = A.whispers(T.teams, T.short, room)
+  -- only whispers, but one failed: then the teams go to chat after all
+  if mode == "whisper" and not T.posted and T.phase == "prep" then
+    for _, w in ipairs(all) do if T.lost[w.name] then mode = "both" break end end
+  end
   if mode ~= "whisper" and not T.posted then
     local lines = A.lines(T.teams, T.short)
-    for i, l in ipairs(lines) do lines[i] = ns.Plays.word(l, T.premade()) end
+    for i, l in ipairs(lines) do lines[i] = word(l, T.plan()) end
     lines = A.pack(lines, #ns.slash(), ns.MAX)
     for i = T.step, #lines do
       out[#out + 1] = { does = "send the teams", icon = T.PICTURE, show = table.concat(lines[i], "\n"), macro = ns.macro(table.concat(lines[i], "\n")), done = function()
@@ -161,11 +193,14 @@ function T.outbox()
     end
   end
   if mode == "chat" then return out end
-  for _, w in ipairs(A.whispers(T.teams, T.short, room)) do
+  local aloud = {}
+  for _, w in ipairs(all) do
     -- who read their job in chat only gets a whisper when there is more to say about it
     local knows = mode == "both" and not T.posted or T.posted and T.posted[w.name] == w.key
-    local line = ns.Plays.word(w.line, T.premade())
-    if not w.me and (w.big or not knows) and T.told[w.name] ~= w.key then
+    local line = word(w.line, T.plan())
+    if not w.me and T.told[w.name] ~= w.key and T.lost[w.name] then
+      if not knows then aloud[#aloud + 1] = w end
+    elseif not w.me and (w.big or not knows) and T.told[w.name] ~= w.key then
       local m, into = whisper(w.name, line), nil
       local text = "|cffff9ad5To " .. (T.short[w.name] or w.name) .. ":|r " .. line
       for _, e in ipairs(out) do if not into and e.who and #e.macro + 1 + #m <= ns.MAX then into = e end end
@@ -179,16 +214,27 @@ function T.outbox()
       end
     end
   end
+  -- who can't be whispered and was not in the team lines, somebody who joined later for example: a short line in chat
+  local lines = {}
+  for i, w in ipairs(aloud) do lines[i] = word(w.say, T.plan()) end
+  local i = 0
+  for _, pack in ipairs(A.pack(lines, #ns.slash(), ns.MAX)) do
+    local text, who = table.concat(pack, "\n"), {}
+    for _ = 1, #pack do i = i + 1; who[#who + 1] = aloud[i] end
+    out[#out + 1] = { does = "say their jobs", icon = T.PICTURE, show = text, macro = ns.macro(text), done = function()
+      for _, x in ipairs(who) do T.told[x.name] = x.key end T.sent = true
+    end }
+  end
   return out
 end
 -- your own job: nobody whispers that to the coach
 function T.myJob()
-  for _, w in ipairs(T.teams and A.whispers(T.teams, T.short, room) or {}) do if w.me then return ns.Plays.word(w.line, T.premade()) end end
+  for _, w in ipairs(T.teams and A.whispers(T.teams, T.short, room) or {}) do if w.me then return word(w.line, T.plan()) end end
 end
 function T.next(plan, live)
   local list = {}
-  local wait = not live and T.arrange()
-  if not live and not T.planSent then
+  local wait = not live and (not T.sent and ns.Talents.holding() and "talents" or T.arrange())
+  if not live and not T.planSent and plan.goal ~= "" then
     local line = T.planLine(plan)
     list[1] = { does = "send the plan", show = line, macro = ns.macro(line), done = function() T.planSent = true; ns.Peers.send("P|" .. bg() .. "|" .. ns.db.plan[bg()]) end }
   end
@@ -215,7 +261,7 @@ function T.move(target)
   for _, task in ipairs(t and T.teams[t] or {}) do
     if task.trait ~= "guard" then
       task.base, task.place = target, R[s.bg].full[target]; task.text = "attack " .. task.place .. " together and take it"
-      task.tip, task.healTip = nil, nil
+      task.tip, task.healTip, task.exact, task.quiet = nil, nil, nil, nil
       for _, p in ipairs(task.players) do T.told[p.name] = key(t, task) end -- the chat line told them
     end
   end
@@ -354,8 +400,8 @@ function T.draw()
         local b = line(f, n)
         b.player, b.task = p, task
         b.text:SetFontObject("GameFontHighlightSmall"); b.text:ClearAllPoints(); b.text:SetPoint("LEFT", 32, 0); b.text:SetWidth(W - 64)
-        b.text:SetText(T.colored(p) .. (p.role and "" or UI.GREY .. "  no role set|r"))
-        b.role:SetAtlas(ICON[p.role or A.isHealer(p) and "HEALER" or "DAMAGER"]); b.role:SetDesaturated(not p.role); b.role:Show()
+        b.text:SetText(T.colored(p) .. UI.GREY .. (p.from == "talents" and "  talents " .. (select(2, ns.Talents.of(p.name)) or "") or FROM[p.from or ""] or not p.role and ns.Talents.TREES[p.class] and "  role guessed" or "") .. "|r")
+        b.role:SetAtlas(ICON[p.role or A.isHealer(p) and "HEALER" or "DAMAGER"]); b.role:SetDesaturated(not p.role and ns.Talents.TREES[p.class] ~= nil); b.role:Show()
         b.sel:SetShown(T.picked and T.picked[2].name == p.name or false)
         b:Show()
       end

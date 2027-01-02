@@ -1,4 +1,4 @@
--- lua5.1 tests/run.lua   (from the repository root)
+-- lua5.1 tests/run.lua   (from the repository root), or sh tests/all.sh for the same in parallel
 local out = io.write
 dofile("tests/wow.lua")
 local ns = {}
@@ -8,6 +8,9 @@ local n, bad = 0, 0
 local function ok(v, what) n = n + 1 if not v then bad = bad + 1; out("FAIL ", what, "\n", debug.traceback("", 2):match("run.lua:%d+") or "", "\n") end end
 local function eq(a, b, what) ok(a == b, what .. ": got " .. tostring(a) .. ", want " .. tostring(b)) end
 math.randomseed(7)
+-- tests/all.sh runs the slow loops beside the rest: PART=copies, PART=advice and PART=rest. Without PART everything runs.
+local PART = os.getenv("PART")
+local function part(name) return not PART or PART == name end
 local pick = function(t) return t[math.random(#t)] end
 local CL = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 local function people(k, roles)
@@ -131,7 +134,7 @@ for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _, f in
 end end end end
 
 -- two copies must make the same teams, whatever order the raid comes in
-for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _ = 1, 40 do
+if part("copies") then for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _ = 1, 40 do
   local pl = people(R[bg].size, true)
   local function text(t) return table.concat(A.lines(t, {}), ";") end
   local one = text(A.build(plan, pl, "Horde"))
@@ -141,7 +144,7 @@ for bg, plans in pairs(P.openers) do for _, plan in ipairs(plans) do for _ = 1, 
   local two = text(A.parties(plan, pl, "Horde", true))
   for i = #pl, 2, -1 do local k = math.random(i); pl[i], pl[k] = pl[k], pl[i] end
   eq(text(A.parties(plan, pl, "Horde", true)), two, "same groups on every copy")
-end end end
+end end end end
 
 -- healers are spread and no healer sits alone at home when it can be avoided
 do
@@ -161,7 +164,7 @@ local function base() local r = math.random(5); if r == 1 then return { known = 
   if r == 2 then return { known = true, owner = "us" } elseif r == 3 then return { known = true, owner = "them" } end
   local a = pick { "us", "them" }; return { known = true, attacker = a, was = pick { a == "us" and "them" or "us", nil }, left = pick { math.random(60), nil } } end
 local plays = {}
-for i = 1, 20000 do
+if part("advice") then for i = 1, 20000 do
   local bg = pick { "AB", "DI", "WSG" }
   local s = { bg = bg, faction = pick { "Alliance", "Horde" }, phase = "live", elapsed = pick { 20, 60, 200, 900 }, max = R[bg].max, readable = true }
   if bg == "WSG" then
@@ -188,7 +191,7 @@ for i = 1, 20000 do
       local has for _, p in ipairs(P[bg]) do has = has or p.id == a.play end; ok(has, "no button for " .. a.play)
     end
   end
-end
+end end
 
 -- particular situations
 local function B(o, a, w, l) return { owner = o, attacker = a, was = w, left = l, known = true } end
@@ -217,6 +220,12 @@ eq(w { us = 0, them = 0, ours = "taken", theirs = "taken", bothSince = 30 }.play
 eq(w { us = 0, them = 0, ours = "taken", theirs = "taken", bothSince = 200 }.play, "wave", "long stand-off")
 eq(w { us = 0, them = 0, ours = "dropped", theirs = "taken" }.play, "return", "return")
 eq(w { us = 0, them = 2, ours = "home", theirs = "home" }.play, "def", "0-2 defend")
+
+if part("advice") then for i, x in ipairs(P.JARGON) do ok(used[i], "jargon never used: " .. x[1]) end end
+if os.getenv("JARGON") then local l = {} for a, b in pairs(shown) do l[#l + 1] = (b:gsub("\n", " / "):gsub("%d+:%d%d", "T"):gsub("NameX%u", "N")) end table.sort(l); local last for _, x in ipairs(l) do if x ~= last then out("J ", x, "\n") end last = x end end
+local unused = {} for bg, list in pairs({ AB = P.AB, DI = P.DI, WSG = P.WSG }) do for _, p in ipairs(list) do if not plays[bg .. p.id] then unused[#unused + 1] = bg .. ":" .. p.id end end end
+if part("advice") then out("plays the advisor never picked in 20000 random situations: ", #unused == 0 and "none" or table.concat(unused, ", "), "\n") end
+if PART and PART ~= "rest" then out(string.format("%d checks, %d failed\n", n, bad)); os.exit(bad == 0 and 0 or 1) end
 
 -- ------------------------------------------------------------ in the "game"
 local function raid(k)
@@ -402,6 +411,149 @@ do
   sim.zone = nil; raid(1); sim.fire("PLAYER_ENTERING_WORLD"); eq(next(ns.db.home), nil, "forgotten when alone")
 end
 
+-- the role check in /bgc dump: whatever the game answers, it ends and writes that down
+do
+  local Pr, after, queue = ns.Probe, C_Timer.After, {}
+  local function flush(reply) for _ = 1, 60 do if #queue == 0 then break end if reply then reply() end local q = table.remove(queue, 1); sim.now = sim.now + (q and q[1] or 0); if q then q[2]() end end end
+  C_Timer.After = function(t, f) queue[#queue + 1] = { t, f } end
+  sim.zone = nil; raid(10); ns.db.roleCheck = nil
+  SlashCmdList.BGCOACH("dump"); ok(Pr.busy, "runs"); flush(); ok(not Pr.busy, "ends without any of the functions"); eq(#ns.db.roleCheck[1].inspected, 0, "nobody to inspect")
+  eq(ns.db.roleCheck[1].me.trees, "no talent functions", "says what is missing")
+  local asked = {}
+  CanInspect = function(u) return u ~= "raid2" end; NotifyInspect = function(u) asked[#asked + 1] = u end; local guid = UnitGUID; UnitGUID = function(u) return "G" .. u end
+  C_SpecializationInfo = { GetInspectSpecialization = function() return 257 end, GetSpecialization = function() return 2 end, GetSpecializationInfo = function(i, inspect, _, u) return 255 + i, "Tree" .. i, "", 1, "HEALER", 1, inspect and 10 * i or i end }
+  SlashCmdList.BGCOACH("dump"); SlashCmdList.BGCOACH("dump"); sim.fire("INSPECT_READY", "Gother"); ok(Pr.pending, "another player's answer is not ours")
+  flush(function() if Pr.pending and #asked ~= 2 then sim.fire("INSPECT_READY", "G" .. asked[#asked]) end end)
+  local c = ns.db.roleCheck[2]; eq(#ns.db.roleCheck, 2, "one at a time"); eq(#c.inspected, 5, "five at most"); eq(c.inspected[2].answer, "no answer", "goes on after silence"); eq(c.inspected[1].spec, "257", "spec")
+  for _, u in ipairs(asked) do ok(u ~= "raid2", "only who may be inspected") end
+  local pv = C_PvP; C_PvP = setmetatable({ GetScoreInfo = function(i) if i <= 3 then return { classToken = "PRIEST", faction = 0, talentSpec = sim.secret, roleAssigned = sim.secret } end end }, { __index = pv })
+  C_SpecializationInfo.GetInspectSpecialization = function() return sim.secret end
+  SlashCmdList.BGCOACH("dump"); flush(function() if Pr.pending then sim.fire("INSPECT_READY", sim.secret) end end)
+  c = ns.db.roleCheck[3]; eq(c.inspected[1].spec, "hidden", "hidden is not missing"); eq(c.board.rows[3], "PRIEST team=0 spec=hidden role=hidden", "scoreboard")
+  local function named(v) if type(v) == "table" then for k, x in pairs(v) do if named(x) then return true end end elseif type(v) == "string" then return v:find("Name%u") or v:find("Sur%d") end end
+  ok(not named(ns.db.roleCheck), "no names"); for _ = 1, 9 do SlashCmdList.BGCOACH("dump"); flush() end; eq(#ns.db.roleCheck, 8, "keeps eight")
+  C_PvP, C_SpecializationInfo, CanInspect, NotifyInspect, UnitGUID, C_Timer.After, ns.db.roleCheck = pv, nil, nil, nil, guid, after, nil; raid(1); noErrors("role check")
+end
+
+-- who heals: read from the talents, because the game marks everybody as damage
+do
+  local Ta = ns.Talents
+  -- points to role
+  local function t(...) local o = {} for i, v in ipairs { ... } do o[i] = { v[1], v[2] } end return o end
+  eq(Ta.heals("PALADIN", t({ "Holy", 31 }, { "Protection", 20 }, { "Retribution", 0 })), true, "holy paladin")
+  eq(Ta.heals("PALADIN", t({ "Holy", 11 }, { "Protection", 9 }, { "Retribution", 31 })), false, "retribution")
+  eq(Ta.heals("PRIEST", t({ "Discipline", 20 }, { "Holy", 20 }, { "Shadow", 11 })), true, "two healing trees count together")
+  eq(Ta.heals("PRIEST", t({ "Discipline", 14 }, { "Holy", 0 }, { "Shadow", 37 })), false, "shadow")
+  eq(Ta.heals("DRUID", t({ "Restauration", 1 }, { "x", 1 }, { "y", 31 })), true, "another language: by position")
+  eq(Ta.heals("DRUID", t({ "Restoration", 31 }, { "Feral Combat", 5 }, { "Balance", 9 })), true, "the name beats the position")
+  eq(Ta.heals("SHAMAN", t({ "Elemental", 1 }, { "Enhancement", 0 }, { "Restoration", 2 })), nil, "too few points")
+  eq(Ta.heals("DRUID", nil), nil, "unreadable"); eq(Ta.heals("ROGUE", nil), false, "rogues never heal")
+
+  -- a few real PvP builds that are easy to get wrong: class, spec, split, heals?, talents
+  for _, b in ipairs {
+    { "DRUID", "balance", { 33, 0, 18 }, false, "16814=5 1223081=5 16845=3 16821=2 1223082=2 16819=2 1223083=1 5570=1 16909=5 16850=2 16880=1 408248=3 24858=1 17063=5 17069=5 17106=3 16833=3 1328621=1 18562=1" },
+    { "DRUID", "restoration", { 21, 0, 30 }, true, "16814=4 1223081=5 16845=3 16821=2 1223082=2 16819=2 1223083=1 5570=1 16880=1 17063=5 17069=5 17106=3 16833=3 1328621=1 17111=3 18562=1 17116=1 1309631=3 17074=5" },
+    { "PALADIN", "holy", { 31, 7, 13 }, true, "20205=5 20237=3 1310899=2 429144=1 20216=1 20210=5 1310904=2 426065=2 1328548=1 1311606=1 1328550=2 5923=5 1310911=1 20257=5 1224697=2 20101=5 20117=3 1311074=3 26022=2" },
+    { "PALADIN", "shockadin", { 21, 0, 30 }, false, "20262=5 1310899=2 20224=5 429144=2 20216=1 1237268=2 1310904=2 1328548=1 1311606=1 20101=5 25956=2 20117=3 1311074=3 20375=1 26022=2 1311087=1 20111=3 1328370=1 20066=1 20049=3 1311084=5" },
+    { "SHAMAN", "elemental", { 31, 4, 16 }, false, "16039=3 16035=5 16578=3 16038=3 16164=1 16086=2 29062=3 1222988=1 16120=1 408438=3 16089=5 16166=1 16255=4 16179=5 1223033=3 29187=1 16173=5 408510=1 16190=1" },
+    { "PALADIN", "shockadin with most points in Holy", { 27, 0, 24 }, false, "20237=3 20205=5 1310899=2 429144=2 20210=5 20216=1 1310904=2 1311606=1 1310905=2 1237268=2 1328550=2 20101=5 25956=2 20117=3 9452=3 20375=1 26022=2 9799=2 1311087=1 20049=3 9453=2" },
+  } do
+    local class, spec, split, want = unpack(b)
+    local o, sum = { heal = 0, hurt = 0 }, 0
+    for i, v in ipairs(split) do o[i] = { ({ PALADIN = { "Holy", "Protection", "Retribution" }, PRIEST = { "Discipline", "Holy", "Shadow" }, DRUID = { "Balance", "Feral Combat", "Restoration" }, SHAMAN = { "Elemental", "Enhancement", "Restoration" } })[class][i], v } end
+    for id, k in b[5]:gmatch("(%d+)=(%d)") do id, k = tonumber(id), tonumber(k); sum = sum + k; if Ta.HEAL[id] then o.heal = o.heal + k elseif Ta.HURT[id] then o.hurt = o.hurt + k end end
+    local what = class .. " " .. spec .. " " .. table.concat(split, "/") .. ": healing " .. o.heal .. ", damage " .. o.hurt
+    eq(Ta.heals(class, o), want, what); ok(math.abs(o.heal - o.hurt) >= 3, "clear enough, " .. what)
+  end
+  for id in pairs(Ta.HEAL) do ok(not Ta.HURT[id], "in both lists: " .. id) end
+
+  -- the game: answers come later, the inspected talents belong to the last player asked
+  local TREES = { PRIEST = { "Discipline", "Holy", "Shadow" }, PALADIN = { "Holy", "Protection", "Retribution" }, DRUID = { "Balance", "Feral Combat", "Restoration" }, SHAMAN = { "Elemental", "Enhancement", "Restoration" } }
+  local ID, last, asked, silent, hide, guid = { PRIEST = 1, PALADIN = 2, DRUID = 3, SHAMAN = 4 }, nil, {}, {}, false, UnitGUID
+  local function who(config) return config == -1 and last or config == 7 and sim.units[1] or nil end
+  local function of(u) return sim.units[u == "player" and 1 or tonumber(u:match("%d+"))] end
+  UnitGUID = function(u) return of(u) and "G" .. of(u).first end
+  CanInspect = function(u) return not of(u).far end
+  NotifyInspect = function(u) asked[#asked + 1] = of(u).first; if not silent[of(u).first] then last = of(u) end end
+  C_ClassTalents = { GetActiveConfigID = function() return 7 end, GetTraitTreeForSpec = function(s) return s end }
+  C_SpecializationInfo = { GetInspectSpecialization = function(u) return ID[of(u).class] or 9 end }
+  C_Traits = { GetConfigInfo = function(c) local p = who(c); return p and { treeIDs = { ID[p.class] or 9 } } end,
+    GetGroupDisplayInfoByTreeID = function(id) for c, i in pairs(ID) do if i == id then local o = {} for k, v in ipairs(TREES[c]) do o[k] = { groupID = id * 10 + k, displayName = v } end return o end end return {} end,
+    GetGroupCurrencyInfo = function(c, ids) local o = {} for k, id in ipairs(ids) do local v = (who(c).talents or {})[k]; if v then o[#o + 1] = { traitNodeGroupID = id, currencyInfos = { { spent = hide and sim.secret or v } } } end end return o end }
+  C_Traits.GetTreeNodes = function() return { 1, 2, 3 } end                 -- the third talent is not taken
+  C_Traits.GetNodeInfo = function(c, id) local x = who(c).picks; x = x and x[id]; return { ranksPurchased = x and (hide and sim.secret or x[2]) or 0, activeEntry = x and { entryID = x[1], rank = x[2] } or nil } end
+  C_Traits.GetEntryInfo = function(_, id) return { definitionID = id } end; C_Traits.GetDefinitionInfo = function(id) return { spellID = id } end
+  GetServerTime = function() return math.floor(sim.now) end
+  local function answer() for _ = 1, 2 do local p = Ta.pending; if p and not silent[p.name:match("^%S+")] then sim.fire("INSPECT_READY", p.guid) end end end
+  local function play(seconds) for _ = 1, seconds * 2 do sim.advance(0.5); answer() end end
+  local function enter(units)
+    sim.zone = nil; sim.units = {}; sim.fire("PLAYER_ENTERING_WORLD"); ns.db.talents, asked, last = {}, {}, nil
+    for i, x in ipairs(units) do sim.units[i] = { first = "Name" .. string.char(64 + i), last = "Sur" .. i, class = x[1], talents = x[2], picks = x[3], role = "DAMAGER", group = math.ceil(i / 5), friend = true, level = 60 } end
+    sim.zone, sim.match, sim.elapsed = 2997, 2, 0; sim.fire("PLAYER_ENTERING_WORLD"); sim.fire("START_TIMER", 0, 90, 120)
+  end
+  local function role(i) for _, p in ipairs(T.roster()) do if p.index == i then return tostring(p.role) .. "/" .. tostring(p.from) end end end
+  local BG = { { "PALADIN", { 5, 10, 31 } }, { "ROGUE" }, { "PRIEST", { 20, 31, 0 } }, { "PALADIN", { 31, 15, 0 } }, { "HUNTER" }, { "DRUID", { 0, 15, 31 } }, { "ROGUE" }, { "HUNTER" }, { "PALADIN", { 0, 31, 9 } },
+    { "DRUID", { 31, 0, 20 } }, { "WARRIOR" }, { "DRUID", { 0, 40, 5 } }, { "PRIEST", { 10, 0, 40 } } }
+  enter(BG); ok(A.isHealer(T.roster()[3]), "marked as damage, still a priest: heals until we know better")
+  sim.advance(1); ok(Ta.holding(), "the teams wait"); eq(BGCoachSend.attr.macrotext and BGCoachSend.attr.macrotext:find("PLAN") ~= nil, true, "the plan does not")
+  sim.click(BGCoachSend); sim.advance(0.5); ok(not (BGCoachSend.attr.macrotext or ""):find("GROUP"), "no teams before we know who heals")
+  play(18); ok(not Ta.holding(), "done in time"); eq(#asked, 7, "one look at each possible healer, nobody else, not yourself")
+  for i, want in pairs { [1] = "DAMAGER/talents", [2] = "nil/nil", [3] = "HEALER/talents", [4] = "HEALER/talents", [6] = "HEALER/talents", [9] = "DAMAGER/talents", [10] = "DAMAGER/talents", [12] = "DAMAGER/talents", [13] = "DAMAGER/talents" } do eq(role(i), want, "player " .. i) end
+  sim.advance(1); ok(BGCoachSend.attr.macrotext:find("GROUP"), "then the teams go out: " .. tostring(BGCoachSend.attr.macrotext))
+  for _, p in ipairs(T.roster()) do local found; for _, team in ipairs(T.teams) do for _, task in ipairs(team) do for _, q in ipairs(task.players) do if q.name == p.name then found = q end end end end; ok(found and found.role == p.role, "the teams know the role of " .. p.name) end
+  noErrors("talents")
+  ok(select(2, Ta.of(T.fullName("raid4"))) == "31/15/0", "the split is kept for the Teams window")
+  enter { { "PRIEST", { 20, 31, 0 } }, { "ROGUE" }, { "PALADIN", { 27, 0, 24 }, { { 20210, 5 }, { 20049, 3 } } }, { "PALADIN", { 27, 0, 24 }, { { 20224, 5 }, { 20049, 3 } } }, { "MAGE" }, { "MAGE" } }
+  play(8); eq(role(3), "HEALER/talents", "same split, healing talents"); eq(role(4), "DAMAGER/talents", "same split, a shockadin"); noErrors("hybrids"); enter(BG); play(18)
+  -- your correction wins, and a tank who set it stays a tank
+  ns.db.roles[T.fullName("raid4")] = "DAMAGER"; eq(role(4), "DAMAGER/you", "corrected"); ns.db.roles = {}
+  sim.units[12].role = "TANK"; eq(role(12), "TANK/set", "a bear"); sim.units[3].role = "HEALER"; sim.units[13].role = "HEALER"; eq(role(13), "DAMAGER/talents", "shadow, whatever the role says")
+  -- old knowledge: looked at again after ten minutes, forgotten after an hour
+  asked = {}; play(20); eq(#asked, 0, "no second look"); sim.now = sim.now + 700; play(20); eq(#asked, 7, "again after ten minutes")
+  sim.now = sim.now + 4000; eq(role(4), "nil/nil", "forgotten")
+  -- no answer, too far, hidden, in combat, your own inspect window
+  enter(BG); silent.NameD = true; sim.units[6].far = true; play(25); eq(role(4), "nil/nil", "silent"); eq(role(6), "nil/nil", "too far away"); eq(role(3), "HEALER/talents", "the others are read")
+  local c = 0 for _, x in ipairs(asked) do if x == "NameD" then c = c + 1 end end; eq(c, 2, "asked twice at most"); sim.units[6].far = nil; play(5); eq(role(6), "HEALER/talents", "read when near"); silent = {}
+  enter(BG); hide = true; play(40); eq(next(ns.db.talents), nil, "hidden points teach nothing"); hide = false; ok(not Ta.holding(), "and nothing waits for them")
+  enter(BG); sim.setCombat(true); play(10); eq(#asked, 0, "not in combat"); ok(not Ta.holding(), "no waiting in combat"); sim.setCombat(false)
+  InspectFrame = { IsShown = function() return true end }; play(10); eq(#asked, 0, "not while you inspect somebody"); InspectFrame = nil
+  -- wrong player or wrong class in the answer
+  enter(BG); sim.advance(1.5); ok(Ta.pending, "asked"); sim.fire("INSPECT_READY", "Gsomebody"); ok(Ta.pending, "not our answer"); local name = Ta.pending.name
+  last = sim.units[4]; if name:find("NameC") then sim.fire("INSPECT_READY", Ta.pending.guid); eq(ns.db.talents[name], nil, "a paladin's talents don't describe a priest") else ok(false, "priest first: " .. name) end
+  enter(BG); silent = setmetatable({}, { __index = function() return true end }); for _ = 1, 60 do sim.advance(0.5) end; ok(not Ta.holding(), "never waits for long"); silent = {}
+  noErrors("talents, trouble")
+  UnitGUID, CanInspect, NotifyInspect, C_ClassTalents, C_SpecializationInfo, C_Traits, GetServerTime = guid, nil, nil, nil, nil, nil, nil
+  ns.db.talents = {}; sim.zone = nil; raid(1); sim.fire("PLAYER_ENTERING_WORLD")
+end
+
+-- players of another ruleset can't be whispered
+do
+  local function whispered() local o = {} for _, e in ipairs(T.outbox()) do for n in e.macro:gmatch("/w (%S+ %S+)") do o[#o + 1] = n end end return o end
+  local function enter(mode, friends)
+    sim.zone = nil; raid(friends or 1); sim.fire("PLAYER_ENTERING_WORLD"); sim.fire("GROUP_ROSTER_UPDATE"); ns.db.brief = mode
+    raid(15); sim.zone, sim.match, sim.elapsed = 529, 2, 0; sim.fire("PLAYER_ENTERING_WORLD"); sim.fire("START_TIMER", 0, 90, 120); sim.advance(1)
+  end
+  local function fail(name) sim.fire("CHAT_MSG_SYSTEM", ERR_CHAT_PLAYER_NOT_FOUND_S:format(name)) end
+  local function sendAll(f) for _ = 1, 40 do local e = T.outbox()[1]; if not e then return end; if f then f(e) end; e.done() end ok(false, "never ends") end
+  ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+  local function failing(all) local tried, lines, single = 0, 0, 0
+    sendAll(function(e) local w = {} for n in e.macro:gmatch("/w (%S+ %S+)") do w[#w + 1] = n end
+      if e.macro:find("^/i GROUP") then lines = lines + 1 end; if e.does == "say their jobs" then single = single + 1 end
+      local d = e.done; e.done = function() d(); for i, n in ipairs(w) do tried = tried + 1; if all or tried == 1 then fail(n) end end end end)
+    return tried, lines, single
+  end
+  enter("both"); eq(#whispered(), 3, "strangers are tried"); local tried, lines, single = failing(true)
+  eq(tried, 3, "each once"); eq(single, 0, "chat already told them"); noErrors("failing whispers")
+  enter("both"); eq(#whispered(), 3, "a new match, a new try")
+  enter("whisper"); tried, lines, single = failing(true); ok(tried <= 6 and lines >= 2, "only whispers, all fail: " .. tried .. " tried, then " .. lines .. " clicks of team lines"); eq(single, 0, "no extra lines")
+  sim.fire("CHAT_MSG_SYSTEM", sim.secret); local k = 0 for _ in pairs(T.lost) do k = k + 1 end; sim.fire("CHAT_MSG_SYSTEM", "No player named 'Some Body' is currently playing."); local k2 = 0 for _ in pairs(T.lost) do k2 = k2 + 1 end; eq(k2, k, "somebody else's whisper")
+  -- who joins later: a whisper, and if that fails one short line
+  sim.units[15] = { first = "Newbie", last = "Late", class = "MAGE", role = "DAMAGER", group = 3, friend = true, level = 60 }; sim.advance(1)
+  eq(whispered()[1], "Newbie Late", "a whisper first"); T.outbox()[1].done(); eq(#T.outbox(), 0, "sent"); fail("Newbie Late")
+  local o = T.outbox(); eq(#o, 1, "one line"); ok(o[1].macro:find("^/i GROUP 3, Newbie: [^\n]+%.$"), "in chat: " .. o[1].macro); o[1].done(); eq(#T.outbox(), 0, "once"); noErrors("unreachable")
+  ERR_CHAT_PLAYER_NOT_FOUND_S = nil; ns.db.brief = "both"; sim.zone = nil; raid(1); sim.fire("PLAYER_ENTERING_WORLD")
+end
+
 -- several copies in one team
 do
   local Pe = ns.Peers
@@ -495,6 +647,72 @@ do
   BGCoach_OnAddonCompartmentClick("BGCoach", "RightButton"); ok(not f.shown, "closes"); noErrors("options")
 end
 
+-- your own plan
+local C = ns.Custom
+local function typeIn(e, t) e:SetText(t); e.scripts.OnTextChanged(e, true) end
+local function choose(d, text) d:GenerateMenu(); for i, x in ipairs(d.items) do if x.text == text then d:Pick(i) return end end ok(false, "no choice " .. text) end
+local function row(i, g, n, who, text, tip)
+  local r = C.frame.rows[i]
+  choose(r.g, "Group " .. g); choose(r.n, n == 0 and "The rest" or n == 1 and "1 player" or n .. " players"); choose(r.who, who); typeIn(r.text, text); typeIn(r.tip, tip or "")
+end
+do
+  eq(C.clean(" |cffa335ee|Hitem:1|h[Sword]|h|r at\n50% |x "), "[Sword] at 50 percent x", "cleaned")
+  for _, bg in ipairs { "WSG", "AB", "DI" } do for i, p in ipairs(P.openers[bg]) do            -- a copy of a built-in plan says the same
+    local d = C.from(bg, i); ok(#d.jobs <= C.ROWS, "fits the rows: " .. #d.jobs); eq(C.check(bg, d), nil, bg .. i .. " copy is fine")
+    for _, j in ipairs(d.jobs) do ok(#j.text <= C.MAX.text and #j.tip <= C.MAX.tip, "fits the box: " .. #j.tip); eq(C.clean(j.text), j.text, "clean already") end
+    ok(#d.goal <= C.MAX.goal, "goal fits")
+    local own, size = C.make(bg, d), R[bg].size
+    local function chat(t) local l = A.lines(t, {}) for k, x in ipairs(l) do l[k] = x:gsub("[^:]*: ", "", 1) end table.sort(l) return table.concat(l, "\n") end
+    local pl = people(size, true); eq(chat(A.build(own, pl, "Alliance")), chat(A.build(p, pl, "Alliance")), bg .. i .. " same orders")
+  end end
+  -- any raid, any plan: everybody is somewhere, nobody changes group, and nothing is sent that you did not write
+  for rep = 1, 3000 do
+    local bg = pick { "WSG", "AB", "DI" }; local d = { name = "", goal = "", jobs = {} }
+    for g = 1, C.groups(bg) do local left = 5; while left > 0 and math.random() < 0.8 do local k = math.random(0, left); d.jobs[#d.jobs + 1] = { g = g, n = k, who = pick(C.WHO)[1], text = "ORDER" .. #d.jobs .. pick { "", " Lumber Mill", "!" }, tip = pick { "", "TIP {carrier} {healer} {base}" } }; if k == 0 then break end left = left - k; if left == 0 then break end end end
+    local pl = people(math.random(3, R[bg].size), rep % 2 == 0); for i, p in ipairs(pl) do p.group = rep % 3 == 0 and (i - 1) % math.ceil(#pl / 5) + 1 or math.ceil(i / 5) end
+    local plan, seen = C.make(bg, d), 0
+    for _, teams in ipairs { A.parties(plan, pl, "Horde", false), (A.build(plan, pl, "Horde")) } do
+      seen = 0; for _, t in ipairs(teams) do for _, x in ipairs(t) do seen = seen + #x.players; for _, p in ipairs(x.players) do if t.group then eq(p.group, t.group, "own group") end end
+        if t.group and not x.quiet then local mine for _, j in ipairs(d.jobs) do mine = mine or j.g == t.group and j.text == x.text end; ok(mine, "the group gets its own orders") end end end
+      eq(seen, #pl, "everybody placed")
+      for _, l in ipairs(A.lines(teams, {})) do ok(l:find(": ORDER") and not l:find("%.$"), "as typed: " .. l) end
+      for _, w in ipairs(A.whispers(teams, {}, function() return 220 end)) do ok(w.line:find("ORDER") or w.line:find("^TIP [^{]+$"), "whisper: " .. w.line) end
+    end
+  end
+  do -- raid groups 1, 2 and 4: the third part of the plan is for group 4
+    local pl = people(15, true); for i, p in ipairs(pl) do p.group = ({ 1, 2, 4 })[math.ceil(i / 5)] end
+    local l = A.lines(A.parties(C.make("AB", { name = "", goal = "", jobs = { { g = 1, n = 0, who = "any", text = "one", tip = "" }, { g = 2, n = 0, who = "any", text = "two", tip = "" }, { g = 3, n = 0, who = "any", text = "three", tip = "" } } }), pl, "Horde", false), {})
+    eq(table.concat(l, ";"), "GROUP 1: one;GROUP 2: two;GROUP 4: three", "a gap in the group numbers")
+  end
+  -- through the window, before a real match
+  raid(15); for i, u in ipairs(sim.units) do u.group = math.ceil(i / 5); u.role = i % 5 == 1 and "HEALER" or "DAMAGER" end
+  SlashCmdList.BGCOACH("plan"); ok(C.frame.shown, "opens"); choose(C.frame.bg, R.AB.name); ok(C.frame.preview.text_:find("GROUP 1"), "starts from the built-in plan")
+  choose(C.frame.from, P.openers.AB[2].name); ok(C.frame.status.text_:find("Not saved"), "changed"); eq(ns.db.plan.AB, 1, "nothing in use yet")
+  typeIn(C.frame.name, "Blitz"); typeIn(C.frame.goal, "BS first, we hold 3")
+  row(1, 1, 2, "Base guard", "sit on LM", "Call INC early, {healer} helps you at {base}"); row(2, 1, 0, "Anyone", "peel at BS!"); row(3, 2, 0, "Anyone", "zerg BS")
+  for i = 4, C.ROWS do row(i, 3, 1, "Anyone", "") end
+  ok(C.frame.status.text_:find("Group 3 gets no order"), "hint: " .. C.frame.status.text_); ok(not C.frame.save.off, "a hint is no error")
+  row(4, 2, 0, "Anyone", "twice"); ok(C.frame.save.off and C.frame.status.text_:find("two jobs for everyone"), "error"); row(4, 2, 1, "Anyone", "", "psst"); ok(C.frame.status.text_:find("whisper but no order"), "no order"); row(4, 3, 4, "Anyone", "farm GM with 100% effort")
+  ok(C.frame.status.text_:find("1 of group 3 get no order"), C.frame.status.text_)
+  C.frame.save.scripts.OnClick(C.frame.save); eq(ns.db.plan.AB, "custom", "in use"); eq(#ns.db.custom.AB.jobs, 4, "empty lines are dropped"); ok(C.frame.status.text_:find("Saved and in use"), C.frame.status.text_)
+  C.frame:Hide()
+  sim.zone, sim.match, sim.leader = 529, 2, false; ns.db.wording = "premade"; sim.fire("PLAYER_ENTERING_WORLD"); sim.advance(1)
+  local from = #sim.sent; for _ = 1, 15 do if BGCoachSend.attr.macrotext ~= "" then sim.click(BGCoachSend) end end
+  local all = table.concat(sim.sent, "\n", from + 1)
+  for _, x in ipairs { "/i PLAN: BS first, we hold 3 %[BG Coach addon%]", "/i GROUP 1, Name%u and Name%u: sit on LM\n", "/i GROUP 1, everyone else: peel at BS!\n", "/i GROUP 2: zerg BS\n", "/i GROUP 3, [^:]+: farm GM with 100 percent effort", "/w Name%u Sur%d+ Call INC early, Name%u helps you at Lumber Mill" } do ok(all:find(x), "sent " .. x .. " in\n" .. all) end
+  ok(not all:find("no order") and not all:find("/w [^\n]*zerg"), "nothing extra:\n" .. all); eq(BGCoachPanel.title.text_, "PLAN: Blitz", "named")
+  -- in the match the advice goes on, with the groups of your plan
+  local s = St.read(); s.phase = "live"; local g = A.strike(T.teams, function(k) return k == "LM" end, "GM"); ok(g, "a group to send"); T.move("GM")
+  -- the match window offers it, and the way back
+  choose(Pn.frame.plan, P.openers.AB[1].name); eq(ns.db.plan.AB, 1, "back"); choose(Pn.frame.plan, "Blitz (yours)"); eq(ns.db.plan.AB, "custom", "and again")
+  choose(Pn.frame.plan, "Edit your plan..."); ok(C.frame.shown and ns.db.plan.AB == "custom", "edit from there"); typeIn(C.frame.goal, ""); C.frame.save.scripts.OnClick(C.frame.save)
+  sim.advance(1); ok(BGCoachSend.attr.macrotext:find("^/i GROUP 1"), "no plan line when it is empty: " .. BGCoachSend.attr.macrotext); ok(not BGCoachPlay1.line, "nor on the button")
+  sim.setCombat(true); C.save(); sim.setCombat(false)
+  C.frame.del.scripts.OnClick(C.frame.del); eq(ns.db.plan.AB, 1, "deleted"); eq(ns.db.custom.AB, nil, "gone"); ok(C.draft.AB.jobs[1].text == "sit on LM", "text still in the window")
+  ns.db.plan.AB = "custom"; eq(P.plan("AB"), P.openers.AB[1], "a missing plan is no problem"); ns.db.plan.AB = 1
+  C.frame:Hide(); ns.db.wording = "auto"; sim.zone = nil; raid(1); sim.fire("PLAYER_ENTERING_WORLD"); noErrors("own plan")
+end
+
 for bg in pairs(G.NEEDS) do for _, full in ipairs { true, false } do
   local size, sum = full and R[bg].size or 5, 0
   for _, x in ipairs(G.NEEDS[bg][full and "full" or "five"]) do sum = sum + x[2] end
@@ -545,6 +763,17 @@ for _, bg in ipairs { "wsg", "ab", "di" } do for i = 1, 5 do
 end end
 if not BGCoachTeams.shown then T.toggle() end; T.draw(); look(BGCoachTeams, "teams")
 if os.getenv("SHOTS") then dofile(os.getenv("SHOTS"))(BGCoachTeams, "teams") end
+-- the plan editor: with a built-in plan, empty, and with every box full
+for _, bg in ipairs { "WSG", "AB", "DI" } do
+  C.open(bg); look(C.frame, "plan " .. bg); if os.getenv("SHOTS") then dofile(os.getenv("SHOTS"))(C.frame, "plan_" .. bg) end
+  for i = 1, C.ROWS do row(i, math.min(C.groups(bg), math.ceil(i / 4)), 1, "Anyone", ("long words "):rep(20):sub(1, C.MAX.text), ("tip "):rep(50)) end
+  ok(not C.frame.save.off, C.frame.status.text_); local all = C.frame.preview.text_; C.frame.preview.text_ = ""; look(C.frame, "full plan " .. bg); C.frame.preview.text_ = all
+  typeIn(C.frame.goal, ("plan "):rep(40)); C.save()
+  ns.db.plan[bg] = "custom"; SlashCmdList.BGCOACH("test off"); SlashCmdList.BGCOACH("test " .. bg); sim.advance(1)
+  for _ = 1, 40 do look(BGCoachPanel, bg .. " own plan"); if BGCoachSend.attr.macrotext == "" then break end ok(not BGCoachSend.attr.macrotext:find("%.%.%."), "nothing cut off"); sim.click(BGCoachSend) end
+  C.open(bg); C.delete(); C.draft[bg] = nil
+end
+C.frame:Hide()
 -- the message box with every plan and every whisper, long names included
 SlashCmdList.BGCOACH("test off"); raid(15)
 for i, u in ipairs(sim.units) do u.first, u.last = "Longername" .. string.char(64 + i), "Surnamelong" end
@@ -561,8 +790,4 @@ for _, bg in ipairs { "AB", "WSG", "DI" } do ns.db.group.bg = bg; G.copy(); ok(B
 if os.getenv("SHOTS") then dofile(os.getenv("SHOTS"))(BGCoachGroup, "group") end
 noErrors("layout")
 
-for i, x in ipairs(P.JARGON) do ok(used[i], "jargon never used: " .. x[1]) end
-if os.getenv("JARGON") then local l = {} for a, b in pairs(shown) do l[#l + 1] = (b:gsub("\n", " / "):gsub("%d+:%d%d", "T"):gsub("NameX%u", "N")) end table.sort(l); local last for _, x in ipairs(l) do if x ~= last then out("J ", x, "\n") end last = x end end
-local unused = {} for bg, list in pairs({ AB = P.AB, DI = P.DI, WSG = P.WSG }) do for _, p in ipairs(list) do if not plays[bg .. p.id] then unused[#unused + 1] = bg .. ":" .. p.id end end end
-out("plays the advisor never picked in 20000 random situations: ", #unused == 0 and "none" or table.concat(unused, ", "), "\n")
 out(string.format("%d checks, %d failed\n", n, bad)); os.exit(bad == 0 and 0 or 1)

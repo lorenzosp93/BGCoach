@@ -4,7 +4,7 @@ Battleground strategy for World of Warcraft: Forever (1.60.x): Arathi Basin, War
 the match, says what to do next, and puts the line for your team on a button. It also makes the teams, whispers key players
 how to do their job, and helps you find a balanced group before the queue.
 
-**Status: 0.4.0. 0.3.0 was used in the first real battlegrounds; the changes since then are only tested in a simulator.**
+**Status: 0.5.0. 0.3.0 was used in the first real battlegrounds; the changes since then are only tested in a simulator.**
 
 ## Install
 
@@ -41,6 +41,19 @@ a match switches between the two and brings back a closed window. There is a key
 The dropdown changes the plan. `Teams` shows who does what: right click a player to change the role, click two players to
 swap them (across raid groups only if you lead the raid). `Tell the team` chooses between teams in chat and then whispers, only chat, only whispers, or only the plan.
 
+### Players you can't whisper
+
+Battlegrounds mix rulesets, and whispers don't reach a player of another one ("No player named ... is currently playing"). The addon
+whispers anyway. If that fails and the team lines did not already name the player, a short line with their job goes to chat. With
+`only whispers`, the first failure before the gates open brings the team lines back.
+
+### Who heals
+
+Battlegrounds mark nearly everybody as damage, so the addon inspects the priests, paladins, druids and shamans near you, one after
+the other, and counts the talents that only help healing against those that only help damage. A shockadin is not a healer, even
+with most points in Holy. The team lines wait up to 20 seconds for this. `Teams` shows the split (`talents 27/0/24`), `role guessed`
+when the talents could not be read, and your right click always wins. It pauses in combat and while you inspect somebody.
+
 ### Raid groups are the teams
 
 Everybody can see their raid group number, so the orders use it instead of names. Parties stay together:
@@ -49,6 +62,18 @@ Everybody can see their raid group number, so the orders use it instead of names
   clearly helps, such as a group without a healer. You can turn that off in the settings. `Arrange raid` in the Teams window does
   it on demand, also before you queue. If the game refuses, the groups are used as they are.
 - With more raid groups than the plan has teams, it falls back to teams with names in chat.
+
+### Your own plan
+
+`Your own plan` in the settings, `Write your own...` in every plan list, or `/bgc plan`. One per battleground. Start from a built-in
+plan and change it. Each line is one job:
+- the raid group, how many players (or the rest of the group), and what kind of player suits it best;
+- the order for chat, sent after the group: `GROUP 1: zerg BS`. An empty line is not used;
+- a whisper for each player with that job, if you want one. `{carrier}`, `{healer}` and `{base}` are filled in.
+
+Your words go out as you typed them, also in a premade. The window shows what your team will read. If a group is short of players, the
+jobs are filled from the top. Which player gets which job is changed in `Teams`, as always. During the match the normal
+advice goes on. It learns from the base names in your orders which group is where.
 
 ### Premade or strangers
 
@@ -75,7 +100,7 @@ fill in the Group Finder, so `Copy text` gives you a line to paste as the commen
 
 ## Commands
 
-`/bgc` group builder (in a match: show or minimize the window), `group`, `config`, `teams`, `test ab|di|wsg|off`, `coach`, `note` (the addon name behind the plan), `calls`, `sound`,
+`/bgc` group builder (in a match: show or minimize the window), `group`, `config`, `teams`, `plan` (your own plan), `test ab|di|wsg|off`, `coach`, `note` (the addon name behind the plan), `calls`, `sound`,
 `lock`, `unlock`, `scale 1.2`, `reset`, `dump` (saves what the addon sees, for bug reports).
 
 ## The strategy, and where it comes from
@@ -105,7 +130,7 @@ lines and more than three lines at once.
 ## Not verified in the game
 
 - whether the game lets addons read the scores, base icons and flags exactly as expected, also right after a patch
-- whether `/w First Last` works for every name, and how fast you may whisper
+- whether addons can read the "No player named" message in a battleground, and how fast you may whisper
 - minimizing and opening the window in combat: written against the rules in Blizzard's own code for Forever, not tried
 - how the windows look: they use the game's own templates and were only drawn outside the game, with its real textures
 - whether the raid leader may move players in a battleground, and go on after the first move
@@ -114,11 +139,16 @@ lines and more than three lines at once.
 - the icon of a neutral Ruins base on Darkspear (a guess; the other icons come from working addons)
 - whether hidden messages work in the minutes before the gates open (if they do, copies agree there too)
 
-If something is off, type `/bgc dump` in the match, `/reload`, and keep `WTF/Account/<name>/SavedVariables/BGCoach.lua`.
+- whether addons may read the talents of players they inspect the way the game's own talent window does (inspecting itself works before the gates)
+
+`/bgc dump` also inspects up to five players nearby and notes their talent points and what the addon makes of them. It notes
+classes, not names, and keeps the last eight checks.
+
+If something is off, type `/bgc dump` in the match, wait until it says "role check saved", `/reload`, and keep `WTF/Account/<name>/SavedVariables/BGCoach.lua`.
 
 ## Tests
 
-`lua5.1 tests/run.lua` from this folder. `tests/wow.lua` stands in for the game: it refuses addon chat, changes to secure
+`lua5.1 tests/run.lua` from this folder, or `sh tests/all.sh` for the same in three processes. `tests/wow.lua` stands in for the game: it refuses addon chat, changes to secure
 buttons in combat, reading hidden values, widget calls that do not exist, and macros over 255 characters. It also knows the
 size of the windows, so the tests find text that does not fit and buttons that cover each other.
 

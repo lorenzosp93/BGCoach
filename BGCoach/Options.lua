@@ -70,8 +70,9 @@ local function build()
     local b = UI.button(f, label, w, fn); b:SetPoint("BOTTOMLEFT", x, 8)
     if tip then UI.tip(b, function() return label, tip end) end
   end
-  foot("Group builder", 110, 10, function() ns.Group.toggle() end)
-  foot("Reset positions", 110, 124, function() ns.db.pos = {}; apply(); f.place() end)
+  foot("Group builder", 108, 10, function() ns.Group.toggle() end)
+  foot("Reset positions", 112, 121, function() ns.db.pos = {}; apply(); f.place() end)
+  foot("Your own plan", 88, 236, function() ns.Custom.toggle() end, "Write your own plan: what each raid group does, and the messages they get.")
   local see = UI.text(f, "GameFontNormalSmall"); see:SetPoint("BOTTOMLEFT", 326, 14); see:SetText("Preview:")
   for i, b in ipairs({ { "wsg", "Warsong" }, { "ab", "Arathi" }, { "di", "Darkspear" } }) do
     foot(b[2], 78, 376 + (i - 1) * 82, function() ns.Panel.test(b[1]) end, "A made-up match. Only you see the messages. Click again for the next situation, /bgc test off to stop.")

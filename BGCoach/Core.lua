@@ -7,10 +7,12 @@ ns.DEFAULTS = {
   arrange = true,        -- leading the raid: move players so that the raid groups are the teams
   brief = "both",        -- who hears the teams: both (teams in chat, key jobs by whisper), whisper, chat or off
   plan = { AB = 1, DI = 1, WSG = 1 }, pos = {},
+  custom = {},           -- your own plan per battleground, see Custom.lua
   group = { bg = "WSG", full = false, channel = "auto", note = "" },
   wording = "auto",      -- auto, premade or strangers
   home = {},             -- who was in your group outside the battleground: [name] = true
   roles = {},            -- your corrections: [player name] = role
+  talents = {},          -- what inspecting showed: [player name] = { heals, at, split }
 }
 
 -- Values this client marks "secret" may be stored and shown, but never compared or added up. Drop them.
@@ -97,6 +99,7 @@ function ns.enterCheck()
   ns.testing = nil
   ns.bg = bg
   ns.State.reset(bg)
+  ns.Talents.reset()
   ns.Teams.reset()
   ns.Panel.show(bg)
 end
@@ -127,6 +130,7 @@ SlashCmdList.BGCOACH = function(msg)
   if cmd == "" and ns.Panel.bg then ns.Panel.toggle()
   elseif cmd == "" or cmd == "group" or cmd == "lfg" then ns.Group.toggle()
   elseif cmd == "teams" then ns.Teams.toggle()
+  elseif cmd == "plan" then ns.Custom.toggle()
   elseif cmd == "config" or cmd == "options" or cmd == "settings" then ns.Options.toggle()
   elseif cmd == "test" then ns.Panel.test(arg)
   elseif cmd == "lock" or cmd == "unlock" then ns.db.locked = cmd == "lock"; ns.print("windows " .. cmd .. "ed")
@@ -138,7 +142,7 @@ SlashCmdList.BGCOACH = function(msg)
   elseif cmd == "reset" then ns.db.pos = {}; ns.db.scale = 1; ns.Panel.refresh(); ns.print("positions reset")
   elseif cmd == "dump" then ns.State.dump()
   else
-    ns.print("/bgc  group builder, in a match: show or minimize  |  group  |  config  |  teams  |  test ab, di, wsg or off  |  coach  |  note  |  calls  |  sound  |  lock, unlock  |  scale 1.2  |  reset  |  dump")
+    ns.print("/bgc  group builder, in a match: show or minimize  |  group  |  config  |  teams  |  plan  |  test ab, di, wsg or off  |  coach  |  note  |  calls  |  sound  |  lock, unlock  |  scale 1.2  |  reset  |  dump")
   end
   ns.Options.sync()
 end

@@ -380,6 +380,11 @@ P.JARGON = {
   { "Stables", "ST" }, { "Lumber Mill", "LM" }, { "Blacksmith", "BS" }, { "Gold Mine", "GM" },
   { "Shipwreck Cove", "Cove" }, { "Abandoned Tower", "Tower" },
 }
+-- the plan in use: a number from the list, or "custom" for your own
+function P.plan(bg)
+  local list, i = P.openers[bg], ns.db.plan[bg]
+  return i == "custom" and ns.Custom.plan(bg) or list[i] or list[1]
+end
 function P.word(text, premade)
   if not premade or not text then return text end
   for _, x in ipairs(P.JARGON) do text = text:gsub(x[1], x[2]) end

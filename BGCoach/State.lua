@@ -225,5 +225,6 @@ function St.dump()
     if t then out.widgets[#out.widgets + 1] = id .. " " .. tostring(plain(t.text)) .. " state " .. tostring(plain(t.state)) end
   end
   ns.db.dump = out
-  ns.print(string.format("saved %d map points and %d score widgets. /reload writes them to WTF/.../SavedVariables/BGCoach.lua.", #out.poi, #out.widgets))
+  ns.print(string.format("saved %d map points and %d score widgets. The file is WTF/.../SavedVariables/BGCoach.lua.", #out.poi, #out.widgets))
+  ns.Probe.run()
 end

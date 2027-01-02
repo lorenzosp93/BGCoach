@@ -177,16 +177,19 @@ function Pn.layout()
 end
 
 function Pn.plan()
-  local list = Pn.bg and ns.Plays.openers[Pn.bg]
-  return list and (list[ns.db.plan[Pn.bg]] or list[1])
+  return Pn.bg and ns.Plays.plan(Pn.bg)
 end
 function Pn.plans(bg)
   local out = {}
   for i, p in ipairs(ns.Plays.openers[bg]) do out[i] = { i, p.name } end
+  local own = ns.Custom.plan(bg)
+  if own then out[#out + 1] = { "custom", own.name .. " (yours)" } end
+  out[#out + 1] = { "edit", own and "Edit your plan..." or "Write your own..." }
   return out
 end
 function Pn.setPlan(bg, i)
   if not bg then return end
+  if i == "edit" then ns.Custom.open(bg) return end
   ns.db.plan[bg] = i
   ns.Teams.rebuild()
   if Pn.bg == bg then Pn.restart() end
@@ -243,6 +246,7 @@ function Pn.update()
     if e then
       local go = string.format("%d to go", e.left)
       Pn.entry(e, "Click to " .. e.does .. ". " .. go .. (when and "   " .. when or ""), go .. (when and ", " .. when or ""), T.planSent or not s.startsIn or s.startsIn <= 60)
+    elseif wait == "talents" then Pn.face { tag = "Checking who heals...", title = "Checking talents", short = "One moment" }
     elseif wait then Pn.face { tag = "Moving players to their groups...", title = "Arranging groups", short = "One moment" }
     else Pn.face { tag = "All sent" .. (when and "   " .. when or ""), title = "All sent", short = when or "" } end
     Pn.light(nil)

@@ -4,7 +4,7 @@ local sim = { now = 1000, combat = false, sent = {}, printed = {}, events = {}, 
 _G.sim = sim
 local PROTECTED = {} for m in ("SetFrameRef SetFrameLevel Show Hide SetShown SetPoint SetAllPoints ClearAllPoints SetSize SetWidth SetHeight SetScale SetAttribute SetParent StartMoving EnableMouse"):gmatch("%S+") do PROTECTED[m] = true end
 -- methods that exist in the game but do nothing here; anything else that is called is a mistake
-local NOOP = {} for m in ([[SetMovable SetClampedToScreen RegisterForDrag StopMovingOrSizing SetFrameStrata SetToplevel RegisterForClicks SetAutoFocus SetFocus HighlightText
+local NOOP = {} for m in ([[SetMovable SetClampedToScreen RegisterForDrag StopMovingOrSizing SetFrameStrata SetToplevel RegisterForClicks SetAutoFocus SetFocus ClearFocus SetCursorPosition SetMaxBytes HighlightText
   SetOwner AddLine SetDefaultText SetMovable]]):gmatch("%S+") do NOOP[m] = true end
 local M = {}
 local meta = { __index = function(self, k)
@@ -84,6 +84,7 @@ function M:SetJustifyH(j) self.jh = j end
 function M:SetJustifyV(j) self.jv = j end
 function M:SetWordWrap(v) self.nowrap = not v end
 function M:SetMaxLines(n) self.maxLines = n end
+function M:SetEnabled(v) assert(type(v) == "boolean"); self.off = not v end
 function M:SetChecked(v) self.checked = v and true or false end
 function M:GetChecked() return self.checked end
 function M:CreateTexture(_, layer) local t = new("Texture", nil, self); t.layer = layer or "ARTWORK" return t end

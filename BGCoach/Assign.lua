@@ -26,17 +26,18 @@ end
 
 local function place(base) return ns.Rules.AB.full[base] or ns.Rules.DI.full[base] end
 -- the plan for n players: teams of tasks, without the empty ones and with the home base filled in
-local function template(plan, n, faction)
-  local teams = plan.teams(n, faction)
+local function template(plan, n, faction, groups, sizes)
+  local teams = plan.teams(n, faction, groups, sizes)
   for _, team in ipairs(teams) do
     for i = #team, 1, -1 do if team[i].n <= 0 then table.remove(team, i) end end
     for _, task in ipairs(team) do
-      task.text = task.text:gsub("%%s", faction == "Alliance" and "Stables" or "Farm")
+      if not plan.custom then task.text = task.text:gsub("%%s", faction == "Alliance" and "Stables" or "Farm") end
       task.players, task.place = {}, task.base and place(task.base)
     end
   end
   return teams
 end
+A.template = template
 -- a small job for a certain kind of player: these stand on their own, the others can be joined
 local function special(task) return task.carrier or task.trait and task.n <= 2 or false end
 
@@ -171,14 +172,15 @@ function A.parties(plan, players, faction, move)
     table.insert(by[p.group], p)
   end
   table.sort(nums)
-  local want = #template(plan, #players, faction)
+  local want = plan.groups or #template(plan, #players, faction)
   if #nums == 0 or #nums > want then return end
   for _, g in ipairs(nums) do if #by[g] > 5 then return end end
   -- which group does which part of the plan: try them all (at most six ways)
   local function try(order)
     local sizes, out = {}, nil
     for i, g in ipairs(order) do sizes[i] = #by[g] end
-    out = shape(template(plan, #players, faction), sizes)
+    -- your own plan already says which group does what, and fits itself to their sizes
+    out = plan.custom and template(plan, #players, faction, order, sizes) or shape(template(plan, #players, faction), sizes)
     for i, g in ipairs(order) do out[i].group = g; fill({ out[i] }, by[g]) end
     return score(out), out
   end
@@ -191,7 +193,7 @@ function A.parties(plan, players, faction, move)
     end
     for i = k, #list do list[k], list[i] = list[i], list[k]; permute(k + 1, list); list[k], list[i] = list[i], list[k] end
   end
-  permute(1, { unpack(nums) })
+  if plan.custom then order = nums; best, teams = try(nums) else permute(1, { unpack(nums) }) end
   for _ = 1, move and SWAPS or 0 do
     local gain, a, b, i, k = WORTH - 0.001, nil, nil, nil, nil
     for x = 1, #nums do for y = x + 1, #nums do
@@ -261,18 +263,21 @@ end
 --   GROUP 1: take Lumber Mill and defend it.
 --   GROUP 3, Anna: take Stables and stay there to defend it.
 --   GROUP 3, everyone else: help the base that is attacked.
+-- your own orders go out as you typed them. quiet = players your own plan has no order for.
+local function said(task) return task.exact and task.text or task.text .. "." end
 function A.lines(teams, short)
   local out = {}
   for t, team in ipairs(teams) do
-    local head, jobs, main = A.label(teams, t), {}, nil
-    for _, task in ipairs(team) do if #task.players > 0 then
+    local head, jobs, main, quiet = A.label(teams, t), {}, nil, false
+    for _, task in ipairs(team) do if task.quiet and #task.players > 0 then quiet = true end end
+    for _, task in ipairs(team) do if #task.players > 0 and not task.quiet then
       jobs[#jobs + 1] = task
-      if team.group and #task.players > 2 and (not main or #task.players > #main.players) then main = task end
+      if team.group and not quiet and #task.players > 2 and (not main or #task.players > #main.players) then main = task end
     end end
     for _, task in ipairs(jobs) do if task ~= main or #jobs == 1 then
-      out[#out + 1] = head .. (#jobs > 1 and ", " .. names(task.players, short) or team.group and "" or " (" .. names(task.players, short) .. ")") .. ": " .. task.text .. "."
+      out[#out + 1] = head .. ((#jobs > 1 or quiet) and team.group and ", " .. names(task.players, short) or team.group and "" or " (" .. names(task.players, short) .. ")") .. ": " .. said(task)
     end end
-    if main and #jobs > 1 then out[#out + 1] = head .. ", everyone else: " .. main.text .. "." end
+    if main and #jobs > 1 then out[#out + 1] = head .. ", everyone else: " .. said(main) end
   end
   return out
 end
@@ -290,6 +295,7 @@ function A.pack(lines, prefix, max)
 end
 
 function A.summary(plan, faction)
+  if plan.custom then return "PLAN: " .. plan.goal end
   return "PLAN: " .. plan.goal:gsub("%%s", faction == "Alliance" and "Stables" or "Farm")
 end
 
@@ -309,22 +315,24 @@ end
 
 -- What to tell each player in private: { { name, key, line, big, me } }, the jobs that matter most first. A whisper is
 -- complete, also for somebody who read nothing in chat. big: one of the jobs that decide matches. key only changes when the
--- player's own job does, so nobody is told twice because someone else joined. room(name) = how long the line may be.
+-- player's own job does, so nobody is told twice because someone else joined. say = the same as a short chat line. room(name) = how long the line may be.
 function A.whispers(teams, short, room)
   local out = {}
   for t, team in ipairs(teams) do
     for _, task in ipairs(team) do
-      for _, p in ipairs(task.players) do
+      for _, p in ipairs(task.quiet and {} or task.players) do
         local heals, with = A.isHealer(p), {}
         for _, q in ipairs(task.players) do if q ~= p then with[#with + 1] = q end end
         local how = detail(team, task, p, short)
         local head = "You are in " .. A.label(teams, t) .. ". "
-        local job = how or "Your job: " .. task.text .. "." .. (heals and " You are a healer: stay behind the others and keep them alive." or "")
+        local job = how or "Your job: " .. task.text .. (task.exact and task.text:find("[%.!%?]$") and "" or ".") .. (heals and not task.exact and " You are a healer: stay behind the others and keep them alive." or "")
         local mates = #with == 0 and "" or (team.group and #with > 2) and " Stay with your group." or " You do this with " .. names(with, short) .. "."
         local line, max = nil, room(p.name)
+        if how and task.exact then head, mates = "", "" end
         for _, try in ipairs({ head .. job .. mates, job .. mates, head .. job, job }) do if not line and #try <= max then line = try end end
         local rank = task.carrier and 1 or task.trait == "guard" and 2 or task.defend and 3 or heals and 4 or task.trait == "fast" and 5 or 6
-        out[#out + 1] = { name = p.name, key = t .. ":" .. task.text, line = line or job:sub(1, max), big = how ~= nil, me = p.me, rank = rank, i = #out }
+        out[#out + 1] = { name = p.name, key = t .. ":" .. task.text, line = line or job:sub(1, max), big = how ~= nil, me = p.me,
+          say = A.label(teams, t) .. (team.group and ", " .. names({ p }, short) or " (" .. names({ p }, short) .. ")") .. ": " .. said(task), rank = rank, i = #out }
       end
     end
   end
